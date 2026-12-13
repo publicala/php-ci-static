@@ -112,8 +112,9 @@ jobs:
         run: |
           overrides=()
           if [[ "$PHP_VERSION" == 8.6.* ]]; then
-            # PCOV 1.0.12 and Xdebug 3.5 lack PHP 8.6 support.
+            # PHP 8.6 removed APIs used by Redis 6.3, PCOV 1.0.12 and Xdebug 3.5.
             overrides+=(
+              --custom-url=ext-redis:https://github.com/phpredis/phpredis/archive/a56db95f3b6add7180ae810f9d2aa1754b9f6426.tar.gz
               --custom-url=ext-pcov:https://github.com/krakjoe/pcov/archive/3795c08561d69ca7f55f693492de59a65a6a182d.tar.gz
               --custom-url=ext-xdebug:https://github.com/xdebug/xdebug/archive/653e0443683790877b99e4e7a8adedf84b8e298b.tar.gz
             )
