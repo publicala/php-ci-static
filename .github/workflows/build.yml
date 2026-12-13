@@ -3,6 +3,11 @@ name: Build static PHP
 on:
   # Manual trigger for one-off rebuilds.
   workflow_dispatch:
+    inputs:
+      series:
+        description: PHP series to rebuild (leave blank for all)
+        type: string
+        required: false
   # Auto-rebuild whenever the workflow itself changes on main.
   # Keeps the published binaries in sync with the build config.
   push:
@@ -10,6 +15,7 @@ on:
     paths:
       - '.github/workflows/build.yml'
       - 'scripts/build-plan.bash'
+      - 'scripts/test-coverage.php'
   # Polls php.net and builds a new PHP patch within hours of its release.
   # Runs with nothing new to build finish after the plan job.
   schedule:
@@ -21,7 +27,7 @@ permissions:
 # Queue instead of cancelling: an idle scheduled run must never cancel a
 # build that is publishing a release.
 concurrency:
-  group: build
+  group: build-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -40,10 +46,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
+          SERIES: ${{ inputs.series }}
         run: |
           set -euo pipefail
           source scripts/build-plan.bash
-          matrix="$(php_ci_static_build_matrix "$EVENT" 8.3 8.4 8.5)"
+          matrix="$(php_ci_static_build_matrix "$EVENT" "$SERIES")"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "Build matrix: $matrix"
 
@@ -52,7 +59,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.matrix != '[]'
     # PHP compilation is CPU-bound. -16 keeps each matrix arm under ~10 min
-    # versus ~30 on base. Per pla-stack sizing policy.
+    # versus ~30 on base.
     runs-on: depot-ubuntu-24.04-16
     timeout-minutes: 60
     strategy:
@@ -65,7 +72,7 @@ jobs:
       # glibc-linked binaries can. Every Ubuntu / Debian / Depot
       # runner ships glibc, so the binary stays portable across
       # any standard CI runner.
-      SPC_LIBC: glibc
+      SPC_TARGET: x86_64-linux-gnu.2.17
       # Static extensions baked into the binary. Tuned to match what
       # Laravel apps actually need so the binary covers the common
       # CI workload (lint, phpstan, pint, tests against MySQL /
@@ -83,39 +90,63 @@ jobs:
       SPC_SHARED_EXTENSIONS: xdebug,pcov
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Install static-php-cli
         run: |
           curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
-            -o spc https://dl.static-php.dev/static-php-cli/spc-bin/nightly/spc-linux-x86_64
-          chmod +x spc
+            -o spc.tar.gz https://github.com/crazywhalecc/static-php-cli/releases/download/3.0.1/spc-linux-x86_64.tar.gz
+          echo '5997fa626bd625b48e677fce87e5be64183b53f3ac8cb3445c8fa187a47dbdc0  spc.tar.gz' | sha256sum -c -
+          tar -xzf spc.tar.gz spc
           ./spc --version
 
       - name: Install build dependencies
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: ./spc doctor --auto-fix
 
       - name: Cache spc sources
         uses: actions/cache@v5
         with:
-          path: |
-            downloads
-            source
-          # spc reuses any cached php-src whatever --with-php asks for, so the
-          # key carries the exact patch. Library sources refresh with it.
+          path: downloads
+          # Refresh the PHP and library sources together for each exact patch.
           key: spc-${{ matrix.version }}-${{ hashFiles('.github/workflows/build.yml') }}
 
       - name: Download sources
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PHP_VERSION: ${{ matrix.version }}
         run: |
-          ./spc download \
-            --with-php=${{ matrix.version }} \
+          # The Imagick 3.8.1 Git archive reports @PACKAGE_VERSION@ to Composer.
+          overrides=(--custom-url=ext-imagick:https://pecl.php.net/get/imagick-3.8.1.tgz)
+          if [[ "$PHP_VERSION" == 8.6.* ]]; then
+            # These revisions support PHP 8.6 changes to php_verror, hashing and the Zend VM.
+            overrides+=(
+              --custom-url=ext-apcu:https://github.com/krakjoe/apcu/archive/5f76aa6322da038885e4eeb2b59f9708a4266206.tar.gz
+              --custom-url=ext-redis:https://github.com/phpredis/phpredis/archive/a56db95f3b6add7180ae810f9d2aa1754b9f6426.tar.gz
+              --custom-url=ext-pcov:https://github.com/krakjoe/pcov/archive/3795c08561d69ca7f55f693492de59a65a6a182d.tar.gz
+              --custom-url=ext-xdebug:https://github.com/xdebug/xdebug/archive/653e0443683790877b99e4e7a8adedf84b8e298b.tar.gz
+            )
+          fi
+          ./spc download --with-php="$PHP_VERSION" \
             --for-extensions="$SPC_STATIC_EXTENSIONS,$SPC_SHARED_EXTENSIONS" \
-            --prefer-pre-built
+            --for-packages=zig,llvm-compiler-rt --without-suggests \
+            --prefer-binary "${overrides[@]}"
+          echo '3a3587c0a524c17d0dad9673a160b90cd776e836838474e173b549ed864352ee  downloads/imagick-3.8.1.tgz' | sha256sum -c -
 
       - name: Build CLI + shared extensions
+        # Zig declares epoll_pwait2 even when the target glibc lacks it.
+        # PHP 8.6 checks both the symbol and declaration before falling back to epoll_wait.
+        env:
+          ac_cv_func_epoll_pwait2: 'no'
+          ac_cv_have_decl_epoll_pwait2: 'no'
         run: |
-          ./spc build "$SPC_STATIC_EXTENSIONS" \
-            --build-cli \
-            --build-shared="$SPC_SHARED_EXTENSIONS"
+          if ! ./spc build:php "$SPC_STATIC_EXTENSIONS" --build-cli \
+            --build-shared="$SPC_SHARED_EXTENSIONS" --no-download; then
+            tail -n 120 log/spc.shell.log
+            exit 1
+          fi
 
       - name: Verify static binary
         run: |
@@ -124,14 +155,22 @@ jobs:
           ./buildroot/bin/php -v
           ./buildroot/bin/php -m
           ./buildroot/bin/php -r 'echo "json: ", json_encode(["ok" => true]), PHP_EOL;'
-          # opcache registers under "Zend OPcache" (with a space) in [Zend Modules],
-          # so --ri opcache is unreliable. extension_loaded normalises the name.
-          ./buildroot/bin/php -r 'exit(extension_loaded("Zend OPcache") ? 0 : 1);'
+          # mbregex is a build option. OPcache registers under its Zend module name.
+          IFS=, read -ra extensions <<< "$SPC_STATIC_EXTENSIONS"
+          for extension in "${extensions[@]}"; do
+            case "$extension" in
+              mbregex) continue ;;
+              opcache) extension="Zend OPcache" ;;
+            esac
+            # shellcheck disable=SC2016
+            ./buildroot/bin/php -r 'exit(extension_loaded($argv[1]) ? 0 : 1);' "$extension" \
+              || { echo "::error::Missing static extension $extension"; exit 1; }
+          done
           # mbregex is a virtual SPC extension that enables oniguruma inside
           # mbstring. It does not register as its own module, so we probe it
           # by calling mb_split. Laravel's Str helpers depend on this.
           ./buildroot/bin/php -r 'exit(function_exists("mb_split") && count(mb_split(",", "a,b,c")) === 3 ? 0 : 1);'
-          ./buildroot/bin/php -r 'exit(extension_loaded("imagick") && class_exists("Imagick") ? 0 : 1);'
+          ./buildroot/bin/php -r 'exit(class_exists("Imagick") && phpversion("imagick") === "3.8.1" ? 0 : 1);'
           # Imagick draws an SVG <text> with the font the action maps for it: the
           # internal MSVG coder loads the map and the text changes pixels.
           # ImageMagick 7.1.2-36 started refusing text it has no font for.
@@ -147,18 +186,14 @@ jobs:
           # shellcheck disable=SC2016 # PHP code, not shell: $svg is PHP's.
           MAGICK_CONFIGURE_PATH="$RUNNER_TEMP/magick" ./buildroot/bin/php -r '$svg = new Imagick; $svg->setBackgroundColor("white"); $svg->setFormat("MSVG"); $svg->readImageBlob("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><text y=\"40\">Aé😀</text></svg>"); exit(count(Imagick::queryFonts("php-ci-static-default")) === 1 && $svg->getImageColors() > 1 ? 0 : 1);'
 
-      - name: Verify shared extensions load
-        # xdebug is a Zend extension. pcov is a regular PHP extension.
-        # Each --ri call exits non-zero if the .so does not register, so
-        # this step fails loudly if either module is broken.
+      - name: Verify both coverage drivers record executed lines
         run: |
-          set -o pipefail
-          echo "=== xdebug ==="
-          ./buildroot/bin/php -d "zend_extension=$PWD/buildroot/modules/xdebug.so" --ri xdebug
-          echo "=== pcov ==="
-          ./buildroot/bin/php -d "extension=$PWD/buildroot/modules/pcov.so" --ri pcov
+          ./buildroot/bin/php -d "zend_extension=$PWD/buildroot/modules/xdebug.so" \
+            -d xdebug.mode=coverage scripts/test-coverage.php xdebug
+          ./buildroot/bin/php -d "extension=$PWD/buildroot/modules/pcov.so" \
+            -d pcov.enabled=1 -d "pcov.directory=$PWD/scripts" scripts/test-coverage.php pcov
 
-      - name: Capture exact PHP version
+      - name: Verify PHP and extension versions
         id: ver
         env:
           PLANNED: ${{ matrix.version }}
@@ -168,8 +203,22 @@ jobs:
             echo "::error::built PHP $exact, but the plan resolved PHP $PLANNED as the newest patch. Refusing to publish a stale binary."
             exit 1
           fi
-          echo "exact=$exact" >> "$GITHUB_OUTPUT"
-          echo "Built PHP $exact"
+          apcu=$(./buildroot/bin/php -r 'echo phpversion("apcu");')
+          redis=$(./buildroot/bin/php -r 'echo phpversion("redis");')
+          xdebug=$(./buildroot/bin/php -d "zend_extension=$PWD/buildroot/modules/xdebug.so" -r 'echo phpversion("xdebug");')
+          pcov=$(./buildroot/bin/php -d "extension=$PWD/buildroot/modules/pcov.so" -r 'echo phpversion("pcov");')
+          echo "Built PHP $exact with APCu $apcu, Redis $redis, Xdebug $xdebug and PCOV $pcov"
+          if [[ "$exact" == 8.6.* && "$apcu $redis $xdebug $pcov" != "5.1.29-dev 6.4.0RC3 3.6.0alpha1 1.0.13-dev" ]]; then
+            echo "::error::PHP $exact did not build with the pinned APCu, Redis, Xdebug and PCOV sources."
+            exit 1
+          fi
+          {
+            echo "exact=$exact"
+            echo "apcu=$apcu"
+            echo "redis=$redis"
+            echo "xdebug=$xdebug"
+            echo "pcov=$pcov"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Stage artifacts
         run: |
@@ -203,6 +252,10 @@ jobs:
           EXACT: ${{ steps.ver.outputs.exact }}
           SERIES: ${{ matrix.series }}
           EXTENSIONS_LIST: ${{ env.SPC_STATIC_EXTENSIONS }}
+          APCU: ${{ steps.ver.outputs.apcu }}
+          REDIS: ${{ steps.ver.outputs.redis }}
+          XDEBUG: ${{ steps.ver.outputs.xdebug }}
+          PCOV: ${{ steps.ver.outputs.pcov }}
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         # The organization enforces immutable releases, so each PHP patch is
@@ -221,7 +274,9 @@ jobs:
 
           PHP: \`$EXACT\` (series \`$SERIES\`)
           Static extensions: \`$EXTENSIONS_LIST\`
-          Shared extensions: \`xdebug\`, \`pcov\`
+          APCu: \`$APCU\`
+          Redis: \`$REDIS\`
+          Shared extensions: \`xdebug $XDEBUG\`, \`pcov $PCOV\`
           Runner: \`depot-ubuntu-24.04-16\`
           Workflow run: $RUN_URL
 
@@ -381,7 +436,7 @@ jobs:
           # channel already serves, so advance only. A pointer that names no
           # php-* release always advances.
           #
-          # Matrix arms each write a different file (channels/8.3, 8.4, 8.5) but
+          # Matrix arms each write a different file per series but
           # commit to the same channels ref, so a sibling arm can move the branch
           # head between our read and our write (a 409). Retry only that conflict,
           # and surface any other failure (auth, branch protection, 422) at once

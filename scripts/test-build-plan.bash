@@ -35,7 +35,8 @@ curl() {
     *version=8.3) echo '{"version":"8.3.36","date":"21 Oct 2026"}' ;;
     *version=8.4) echo '{"version":"8.4.27","date":"21 Oct 2026"}' ;;
     *version=8.5) echo '{"version":"8.5.12","date":"21 Oct 2026"}' ;;
-    *version=8.6) echo '{"version":"8.60.1"}' ;;
+    *version=8.6) echo '{"version":"8.6.0"}' ;;
+    *version=8.7) echo '{"version":"8.70.1"}' ;;
     *) echo '{"error":"Unknown version"}' ;;
   esac
 }
@@ -62,7 +63,7 @@ test_latest_patch_rejects_unknown_series() {
 }
 
 test_latest_patch_rejects_patch_from_another_series() {
-  assert_fails "8.60.1 must not pass as a patch of 8.6" php_ci_static_latest_patch 8.6
+  assert_fails "8.70.1 must not pass as a patch of 8.7" php_ci_static_latest_patch 8.7
 }
 
 test_latest_patch_fails_when_php_net_is_unreachable() {
@@ -76,25 +77,42 @@ test_latest_patch_fails_when_php_net_is_unreachable() {
 }
 
 test_scheduled_matrix_builds_only_unpublished_patches() {
-  assert_equals '[{"series":"8.4","version":"8.4.27"},{"series":"8.5","version":"8.5.12"}]' \
-    "$(php_ci_static_build_matrix schedule 8.3 8.4 8.5 2>/dev/null)" \
+  assert_equals '[{"series":"8.4","version":"8.4.27"},{"series":"8.5","version":"8.5.12"},{"series":"8.6","version":"8.6.0"}]' \
+    "$(php_ci_static_build_matrix schedule 2>/dev/null)" \
     "a scheduled run should skip published patches and rebuild drafts"
 }
 
 test_scheduled_matrix_is_empty_when_everything_is_published() {
-  assert_equals '[]' "$(php_ci_static_build_matrix schedule 8.3 2>/dev/null)" \
-    "a scheduled run with nothing new should build nothing"
+  (
+    # shellcheck disable=SC2329
+    php_ci_static_release_is_published() { return 0; }
+    assert_equals '[]' "$(php_ci_static_build_matrix schedule 2>/dev/null)" \
+      "a scheduled run with nothing new should build nothing"
+  )
 }
 
 test_manual_matrix_builds_every_series() {
-  assert_equals '[{"series":"8.3","version":"8.3.36"},{"series":"8.4","version":"8.4.27"},{"series":"8.5","version":"8.5.12"}]' \
-    "$(php_ci_static_build_matrix workflow_dispatch 8.3 8.4 8.5)" \
+  assert_equals '[{"series":"8.3","version":"8.3.36"},{"series":"8.4","version":"8.4.27"},{"series":"8.5","version":"8.5.12"},{"series":"8.6","version":"8.6.0"}]' \
+    "$(php_ci_static_build_matrix workflow_dispatch)" \
     "a manual run should build every series at its newest patch"
 }
 
+test_manual_matrix_limits_build_to_one_supported_series() {
+  assert_equals '[{"series":"8.6","version":"8.6.0"}]' \
+    "$(php_ci_static_build_matrix workflow_dispatch 8.6)" \
+    "a targeted build should only include the requested series"
+  assert_fails "an unsupported series should fail" php_ci_static_build_matrix workflow_dispatch 8.7
+}
+
 test_matrix_fails_when_any_series_cannot_be_resolved() {
-  assert_fails "an unresolvable series should fail the whole matrix" \
-    php_ci_static_build_matrix workflow_dispatch 8.4 7.9
+  (
+    # shellcheck disable=SC2329
+    php_ci_static_latest_patch() {
+      [[ "$1" != "8.6" ]] || return 1
+      echo "$1.0"
+    }
+    assert_fails "an unresolvable series should fail the whole matrix" php_ci_static_build_matrix push
+  )
 }
 
 test_latest_patch_reads_php_net
@@ -104,6 +122,7 @@ test_latest_patch_fails_when_php_net_is_unreachable
 test_scheduled_matrix_builds_only_unpublished_patches
 test_scheduled_matrix_is_empty_when_everything_is_published
 test_manual_matrix_builds_every_series
+test_manual_matrix_limits_build_to_one_supported_series
 test_matrix_fails_when_any_series_cannot_be_resolved
 
 echo "build plan tests passed"
