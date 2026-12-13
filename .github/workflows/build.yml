@@ -182,7 +182,7 @@ jobs:
           ./buildroot/bin/php -d "extension=$PWD/buildroot/modules/pcov.so" \
             -d pcov.enabled=1 -d "pcov.directory=$PWD/scripts" scripts/test-coverage.php pcov
 
-      - name: Capture exact PHP version
+      - name: Verify PHP and extension versions
         id: ver
         env:
           PLANNED: ${{ matrix.version }}
@@ -192,8 +192,20 @@ jobs:
             echo "::error::built PHP $exact, but the plan resolved PHP $PLANNED as the newest patch. Refusing to publish a stale binary."
             exit 1
           fi
-          echo "exact=$exact" >> "$GITHUB_OUTPUT"
-          echo "Built PHP $exact"
+          redis=$(./buildroot/bin/php -r 'echo phpversion("redis");')
+          xdebug=$(./buildroot/bin/php -d "zend_extension=$PWD/buildroot/modules/xdebug.so" -r 'echo phpversion("xdebug");')
+          pcov=$(./buildroot/bin/php -d "extension=$PWD/buildroot/modules/pcov.so" -r 'echo phpversion("pcov");')
+          echo "Built PHP $exact with Redis $redis, Xdebug $xdebug and PCOV $pcov"
+          if [[ "$exact" == 8.6.* && "$redis $xdebug $pcov" != "6.4.0RC3 3.6.0alpha1 1.0.13-dev" ]]; then
+            echo "::error::PHP $exact did not build with the pinned Redis, Xdebug and PCOV sources."
+            exit 1
+          fi
+          {
+            echo "exact=$exact"
+            echo "redis=$redis"
+            echo "xdebug=$xdebug"
+            echo "pcov=$pcov"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Stage artifacts
         run: |
@@ -227,6 +239,9 @@ jobs:
           EXACT: ${{ steps.ver.outputs.exact }}
           SERIES: ${{ matrix.series }}
           EXTENSIONS_LIST: ${{ env.SPC_STATIC_EXTENSIONS }}
+          REDIS: ${{ steps.ver.outputs.redis }}
+          XDEBUG: ${{ steps.ver.outputs.xdebug }}
+          PCOV: ${{ steps.ver.outputs.pcov }}
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         # The organization enforces immutable releases, so each PHP patch is
@@ -239,15 +254,14 @@ jobs:
           set -euo pipefail
 
           BASE="$GITHUB_SERVER_URL/$REPO/releases/download/$TAG"
-          xdebug=$(./buildroot/bin/php -d "zend_extension=$PWD/buildroot/modules/xdebug.so" -r 'echo phpversion("xdebug");')
-          pcov=$(./buildroot/bin/php -d "extension=$PWD/buildroot/modules/pcov.so" -r 'echo phpversion("pcov");')
 
           cat > release-notes.md <<EOF
           Built by static-php-cli on $(date -u +%FT%TZ)
 
           PHP: \`$EXACT\` (series \`$SERIES\`)
           Static extensions: \`$EXTENSIONS_LIST\`
-          Shared extensions: \`xdebug $xdebug\`, \`pcov $pcov\`
+          Redis: \`$REDIS\`
+          Shared extensions: \`xdebug $XDEBUG\`, \`pcov $PCOV\`
           Runner: \`depot-ubuntu-24.04-16\`
           Workflow run: $RUN_URL
 

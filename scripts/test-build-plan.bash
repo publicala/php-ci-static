@@ -83,8 +83,12 @@ test_scheduled_matrix_builds_only_unpublished_patches() {
 }
 
 test_scheduled_matrix_is_empty_when_everything_is_published() {
-  assert_equals '[]' "$(php_ci_static_build_matrix schedule 8.3 2>/dev/null)" \
-    "a scheduled run with nothing new should build nothing"
+  (
+    # shellcheck disable=SC2329
+    php_ci_static_release_is_published() { return 0; }
+    assert_equals '[]' "$(php_ci_static_build_matrix schedule 2>/dev/null)" \
+      "a scheduled run with nothing new should build nothing"
+  )
 }
 
 test_manual_matrix_builds_every_series() {
