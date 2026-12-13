@@ -118,7 +118,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PHP_VERSION: ${{ matrix.version }}
         run: |
-          overrides=()
+          # The Imagick 3.8.1 Git archive reports @PACKAGE_VERSION@ to Composer.
+          overrides=(--custom-url=ext-imagick:https://pecl.php.net/get/imagick-3.8.1.tgz)
           if [[ "$PHP_VERSION" == 8.6.* ]]; then
             # PHP 8.6 removed APIs used by Redis 6.3, PCOV 1.0.12 and Xdebug 3.5.
             overrides+=(
@@ -131,11 +132,15 @@ jobs:
             --for-extensions="$SPC_STATIC_EXTENSIONS,$SPC_SHARED_EXTENSIONS" \
             --for-packages=zig,llvm-compiler-rt --without-suggests \
             --prefer-binary "${overrides[@]}"
+          echo '3a3587c0a524c17d0dad9673a160b90cd776e836838474e173b549ed864352ee  downloads/imagick-3.8.1.tgz' | sha256sum -c -
 
       - name: Build CLI + shared extensions
         run: |
-          ./spc build:php "$SPC_STATIC_EXTENSIONS" --build-cli \
-            --build-shared="$SPC_SHARED_EXTENSIONS" --no-download
+          if ! ./spc build:php "$SPC_STATIC_EXTENSIONS" --build-cli \
+            --build-shared="$SPC_SHARED_EXTENSIONS" --no-download; then
+            tail -n 120 log/spc.shell.log
+            exit 1
+          fi
 
       - name: Verify static binary
         run: |
@@ -159,7 +164,7 @@ jobs:
           # mbstring. It does not register as its own module, so we probe it
           # by calling mb_split. Laravel's Str helpers depend on this.
           ./buildroot/bin/php -r 'exit(function_exists("mb_split") && count(mb_split(",", "a,b,c")) === 3 ? 0 : 1);'
-          ./buildroot/bin/php -r 'exit(extension_loaded("imagick") && class_exists("Imagick") ? 0 : 1);'
+          ./buildroot/bin/php -r 'exit(class_exists("Imagick") && phpversion("imagick") === "3.8.1" ? 0 : 1);'
           # Imagick draws an SVG <text> with the font the action maps for it: the
           # internal MSVG coder loads the map and the text changes pixels.
           # ImageMagick 7.1.2-36 started refusing text it has no font for.

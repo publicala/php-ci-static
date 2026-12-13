@@ -1,10 +1,5 @@
 <?php
 
-function coveredLine(): int
-{
-    return __LINE__;
-}
-
 $driver = $argv[1];
 
 match ($driver) {
@@ -12,7 +7,8 @@ match ($driver) {
     'xdebug' => xdebug_start_code_coverage(),
 };
 
-$line = coveredLine();
+$line = __LINE__ + 1;
+$version = phpversion($driver);
 
 $coverage = match ($driver) {
     'pcov' => pcov\collect(),
@@ -24,4 +20,4 @@ if (($coverage[__FILE__][$line] ?? null) !== 1) {
     exit(1);
 }
 
-echo $driver, ' ', phpversion($driver), " recorded coverage on PHP ", PHP_VERSION, ".\n";
+echo $driver, ' ', $version, " recorded coverage on PHP ", PHP_VERSION, ".\n";
