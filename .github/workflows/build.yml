@@ -10,6 +10,7 @@ on:
     paths:
       - '.github/workflows/build.yml'
       - 'scripts/build-plan.bash'
+      - 'scripts/test-coverage.php'
   # Polls php.net and builds a new PHP patch within hours of its release.
   # Runs with nothing new to build finish after the plan job.
   schedule:
@@ -65,7 +66,7 @@ jobs:
       # glibc-linked binaries can. Every Ubuntu / Debian / Depot
       # runner ships glibc, so the binary stays portable across
       # any standard CI runner.
-      SPC_LIBC: glibc
+      SPC_TARGET: x86_64-linux-gnu.2.17
       # Static extensions baked into the binary. Tuned to match what
       # Laravel apps actually need so the binary covers the common
       # CI workload (lint, phpstan, pint, tests against MySQL /
@@ -83,6 +84,8 @@ jobs:
       SPC_SHARED_EXTENSIONS: xdebug,pcov
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Install static-php-cli
         run: |
@@ -98,28 +101,32 @@ jobs:
       - name: Cache spc sources
         uses: actions/cache@v5
         with:
-          path: |
-            downloads
+          path: downloads
           # Refresh the PHP and library sources together for each exact patch.
           key: spc-${{ matrix.version }}-${{ hashFiles('.github/workflows/build.yml') }}
 
-      - name: Build CLI + shared extensions
+      - name: Download sources
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           PHP_VERSION: ${{ matrix.version }}
         run: |
           overrides=()
           if [[ "$PHP_VERSION" == 8.6.* ]]; then
             # PCOV 1.0.12 and Xdebug 3.5 lack PHP 8.6 support.
             overrides+=(
-              --dl-custom-url=ext-pcov:https://github.com/krakjoe/pcov/archive/3795c08561d69ca7f55f693492de59a65a6a182d.tar.gz
-              --dl-custom-url=ext-xdebug:https://github.com/xdebug/xdebug/archive/653e0443683790877b99e4e7a8adedf84b8e298b.tar.gz
+              --custom-url=ext-pcov:https://github.com/krakjoe/pcov/archive/3795c08561d69ca7f55f693492de59a65a6a182d.tar.gz
+              --custom-url=ext-xdebug:https://github.com/xdebug/xdebug/archive/653e0443683790877b99e4e7a8adedf84b8e298b.tar.gz
             )
           fi
-          ./spc build:php "$SPC_STATIC_EXTENSIONS" \
-            --build-cli \
-            --build-shared="$SPC_SHARED_EXTENSIONS" \
-            --dl-with-php="$PHP_VERSION" \
-            --dl-prefer-binary "${overrides[@]}"
+          ./spc download --with-php="$PHP_VERSION" \
+            --for-extensions="$SPC_STATIC_EXTENSIONS,$SPC_SHARED_EXTENSIONS" \
+            --for-packages=zig,llvm-compiler-rt --without-suggests \
+            --prefer-binary "${overrides[@]}"
+
+      - name: Build CLI + shared extensions
+        run: |
+          ./spc build:php "$SPC_STATIC_EXTENSIONS" --build-cli \
+            --build-shared="$SPC_SHARED_EXTENSIONS" --no-download
 
       - name: Verify static binary
         run: |
@@ -128,9 +135,17 @@ jobs:
           ./buildroot/bin/php -v
           ./buildroot/bin/php -m
           ./buildroot/bin/php -r 'echo "json: ", json_encode(["ok" => true]), PHP_EOL;'
-          # opcache registers under "Zend OPcache" (with a space) in [Zend Modules],
-          # so --ri opcache is unreliable. extension_loaded normalises the name.
-          ./buildroot/bin/php -r 'exit(extension_loaded("Zend OPcache") ? 0 : 1);'
+          # mbregex is a build option. OPcache registers under its Zend module name.
+          IFS=, read -ra extensions <<< "$SPC_STATIC_EXTENSIONS"
+          for extension in "${extensions[@]}"; do
+            case "$extension" in
+              mbregex) continue ;;
+              opcache) extension="Zend OPcache" ;;
+            esac
+            # shellcheck disable=SC2016
+            ./buildroot/bin/php -r 'exit(extension_loaded($argv[1]) ? 0 : 1);' "$extension" \
+              || { echo "::error::Missing static extension $extension"; exit 1; }
+          done
           # mbregex is a virtual SPC extension that enables oniguruma inside
           # mbstring. It does not register as its own module, so we probe it
           # by calling mb_split. Laravel's Str helpers depend on this.
@@ -151,16 +166,12 @@ jobs:
           # shellcheck disable=SC2016 # PHP code, not shell: $svg is PHP's.
           MAGICK_CONFIGURE_PATH="$RUNNER_TEMP/magick" ./buildroot/bin/php -r '$svg = new Imagick; $svg->setBackgroundColor("white"); $svg->setFormat("MSVG"); $svg->readImageBlob("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><text y=\"40\">Aé😀</text></svg>"); exit(count(Imagick::queryFonts("php-ci-static-default")) === 1 && $svg->getImageColors() > 1 ? 0 : 1);'
 
-      - name: Verify shared extensions load
-        # xdebug is a Zend extension. pcov is a regular PHP extension.
-        # Each --ri call exits non-zero if the .so does not register, so
-        # this step fails loudly if either module is broken.
+      - name: Verify both coverage drivers record executed lines
         run: |
-          set -o pipefail
-          echo "=== xdebug ==="
-          ./buildroot/bin/php -d "zend_extension=$PWD/buildroot/modules/xdebug.so" --ri xdebug
-          echo "=== pcov ==="
-          ./buildroot/bin/php -d "extension=$PWD/buildroot/modules/pcov.so" --ri pcov
+          ./buildroot/bin/php -d "zend_extension=$PWD/buildroot/modules/xdebug.so" \
+            -d xdebug.mode=coverage scripts/test-coverage.php xdebug
+          ./buildroot/bin/php -d "extension=$PWD/buildroot/modules/pcov.so" \
+            -d pcov.enabled=1 -d "pcov.directory=$PWD/scripts" scripts/test-coverage.php pcov
 
       - name: Capture exact PHP version
         id: ver
@@ -219,13 +230,15 @@ jobs:
           set -euo pipefail
 
           BASE="$GITHUB_SERVER_URL/$REPO/releases/download/$TAG"
+          xdebug=$(./buildroot/bin/php -d "zend_extension=$PWD/buildroot/modules/xdebug.so" -r 'echo phpversion("xdebug");')
+          pcov=$(./buildroot/bin/php -d "extension=$PWD/buildroot/modules/pcov.so" -r 'echo phpversion("pcov");')
 
           cat > release-notes.md <<EOF
           Built by static-php-cli on $(date -u +%FT%TZ)
 
           PHP: \`$EXACT\` (series \`$SERIES\`)
           Static extensions: \`$EXTENSIONS_LIST\`
-          Shared extensions: \`xdebug\`, \`pcov\`
+          Shared extensions: \`xdebug $xdebug\`, \`pcov $pcov\`
           Runner: \`depot-ubuntu-24.04-16\`
           Workflow run: $RUN_URL
 
