@@ -312,6 +312,7 @@ jobs:
           bash scripts/install-php.bash --php-version 8.6 --ini-values 'memory_limit=512M' \
             --bin-dir "$bin" --conf-dir "$PHP_INI_SCAN_DIR"
           "$bin/php" -r 'exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 6 && ini_get("memory_limit") === "512M" ? 0 : 1);'
+          timeout 10 "$bin/php" scripts/test-epoll.php
 
   runtime-cache-reuse:
     name: runtime cache can be reused

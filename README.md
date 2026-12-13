@@ -257,7 +257,7 @@ xmlreader   xmlwriter   zip         zlib
 
 `imagick` draws SVG text with the runner's DejaVu Sans, which the action maps for ImageMagick through `MAGICK_CONFIGURE_PATH`: the static build reads no fontconfig. A runner without that font, or any font `fc-match` names, gets a warning, and Imagick then fails on SVG text with `UnableToReadFont`.
 
-`mbstring` ships with oniguruma support enabled, so `mb_split`, `mb_ereg`, `mb_ereg_match`, and friends all work. Laravel's `Illuminate\Support\Str` depends on this.
+`mbstring` includes Oniguruma for applications that use `mb_split`, `mb_ereg` or `mb_ereg_match`. PHP 8.6 emits a deprecation notice when you call these functions. The action leaves PHP's error reporting settings unchanged.
 
 ### Shared (downloaded separately)
 
