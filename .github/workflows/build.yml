@@ -43,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           source scripts/build-plan.bash
-          matrix="$(php_ci_static_build_matrix "$EVENT" 8.3 8.4 8.5)"
+          matrix="$(php_ci_static_build_matrix "$EVENT" 8.3 8.4 8.5 8.6)"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "Build matrix: $matrix"
 
@@ -52,7 +52,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.matrix != '[]'
     # PHP compilation is CPU-bound. -16 keeps each matrix arm under ~10 min
-    # versus ~30 on base. Per pla-stack sizing policy.
+    # versus ~30 on base.
     runs-on: depot-ubuntu-24.04-16
     timeout-minutes: 60
     strategy:
@@ -87,8 +87,9 @@ jobs:
       - name: Install static-php-cli
         run: |
           curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
-            -o spc https://dl.static-php.dev/static-php-cli/spc-bin/nightly/spc-linux-x86_64
-          chmod +x spc
+            -o spc.tar.gz https://github.com/crazywhalecc/static-php-cli/releases/download/3.0.1/spc-linux-x86_64.tar.gz
+          echo '5997fa626bd625b48e677fce87e5be64183b53f3ac8cb3445c8fa187a47dbdc0  spc.tar.gz' | sha256sum -c -
+          tar -xzf spc.tar.gz spc
           ./spc --version
 
       - name: Install build dependencies
@@ -99,23 +100,26 @@ jobs:
         with:
           path: |
             downloads
-            source
-          # spc reuses any cached php-src whatever --with-php asks for, so the
-          # key carries the exact patch. Library sources refresh with it.
+          # Refresh the PHP and library sources together for each exact patch.
           key: spc-${{ matrix.version }}-${{ hashFiles('.github/workflows/build.yml') }}
 
-      - name: Download sources
-        run: |
-          ./spc download \
-            --with-php=${{ matrix.version }} \
-            --for-extensions="$SPC_STATIC_EXTENSIONS,$SPC_SHARED_EXTENSIONS" \
-            --prefer-pre-built
-
       - name: Build CLI + shared extensions
+        env:
+          PHP_VERSION: ${{ matrix.version }}
         run: |
-          ./spc build "$SPC_STATIC_EXTENSIONS" \
+          overrides=()
+          if [[ "$PHP_VERSION" == 8.6.* ]]; then
+            # PCOV 1.0.12 and Xdebug 3.5 lack PHP 8.6 support.
+            overrides+=(
+              --dl-custom-url=ext-pcov:https://github.com/krakjoe/pcov/archive/3795c08561d69ca7f55f693492de59a65a6a182d.tar.gz
+              --dl-custom-url=ext-xdebug:https://github.com/xdebug/xdebug/archive/653e0443683790877b99e4e7a8adedf84b8e298b.tar.gz
+            )
+          fi
+          ./spc build:php "$SPC_STATIC_EXTENSIONS" \
             --build-cli \
-            --build-shared="$SPC_SHARED_EXTENSIONS"
+            --build-shared="$SPC_SHARED_EXTENSIONS" \
+            --dl-with-php="$PHP_VERSION" \
+            --dl-prefer-binary "${overrides[@]}"
 
       - name: Verify static binary
         run: |
@@ -381,7 +385,7 @@ jobs:
           # channel already serves, so advance only. A pointer that names no
           # php-* release always advances.
           #
-          # Matrix arms each write a different file (channels/8.3, 8.4, 8.5) but
+          # Matrix arms each write a different file per series but
           # commit to the same channels ref, so a sibling arm can move the branch
           # head between our read and our write (a 409). Retry only that conflict,
           # and surface any other failure (auth, branch protection, 422) at once
