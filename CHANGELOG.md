@@ -6,7 +6,8 @@
   Homebrew runtime. The standalone installer and `setup-php-vendor`
   also accept 8.6. Existing defaults stay the same.
 - The [PHP 8.6.0 static release](https://github.com/publicala/php-ci-static/releases/tag/php-8.6.0)
-  ships with Redis 6.4.0RC3. Optional coverage drivers use Xdebug
+  ships with [APCu 5.1.29-dev](https://github.com/krakjoe/apcu/commit/5f76aa6322da038885e4eeb2b59f9708a4266206)
+  and Redis 6.4.0RC3. Optional coverage drivers use Xdebug
   3.6.0alpha1 and [PCOV 1.0.13-dev](https://github.com/krakjoe/pcov/commit/3795c08561d69ca7f55f693492de59a65a6a182d).
 
 ## v1.9.2

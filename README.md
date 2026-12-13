@@ -265,7 +265,18 @@ xmlreader   xmlwriter   zip         zlib
 pcov, xdebug
 ```
 
-PHP 8.6.0 uses [Redis 6.4.0RC3](https://github.com/phpredis/phpredis/releases/tag/6.4.0RC3), [Xdebug 3.6.0alpha1](https://xdebug.org/updates#x_3_6_0alpha1) and [PCOV 1.0.13-dev](https://github.com/krakjoe/pcov/commit/3795c08561d69ca7f55f693492de59a65a6a182d) for PHP 8.6 compatibility. The build verifies that both drivers record executed lines before publishing the release.
+### PHP 8.6 extension versions
+
+The PHP 8.6.0 binary uses these upstream revisions for compatibility with the PHP 8.6 APIs.
+
+| Extension | Version | Loading |
+| --- | --- | --- |
+| APCu | [5.1.29-dev](https://github.com/krakjoe/apcu/commit/5f76aa6322da038885e4eeb2b59f9708a4266206) | Built in |
+| Redis | [6.4.0RC3](https://github.com/phpredis/phpredis/releases/tag/6.4.0RC3) | Built in |
+| PCOV | [1.0.13-dev](https://github.com/krakjoe/pcov/commit/3795c08561d69ca7f55f693492de59a65a6a182d) | `coverage: pcov` |
+| Xdebug | [3.6.0alpha1](https://xdebug.org/updates#x_3_6_0alpha1) | `coverage: xdebug` |
+
+The build verifies that both drivers record executed lines before publishing the release.
 
 ### What's intentionally not in here
 
