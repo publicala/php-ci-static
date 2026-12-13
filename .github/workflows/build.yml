@@ -121,8 +121,9 @@ jobs:
           # The Imagick 3.8.1 Git archive reports @PACKAGE_VERSION@ to Composer.
           overrides=(--custom-url=ext-imagick:https://pecl.php.net/get/imagick-3.8.1.tgz)
           if [[ "$PHP_VERSION" == 8.6.* ]]; then
-            # PHP 8.6 removed APIs used by Redis 6.3, PCOV 1.0.12 and Xdebug 3.5.
+            # These revisions support PHP 8.6 changes to php_verror, hashing and the Zend VM.
             overrides+=(
+              --custom-url=ext-apcu:https://github.com/krakjoe/apcu/archive/5f76aa6322da038885e4eeb2b59f9708a4266206.tar.gz
               --custom-url=ext-redis:https://github.com/phpredis/phpredis/archive/a56db95f3b6add7180ae810f9d2aa1754b9f6426.tar.gz
               --custom-url=ext-pcov:https://github.com/krakjoe/pcov/archive/3795c08561d69ca7f55f693492de59a65a6a182d.tar.gz
               --custom-url=ext-xdebug:https://github.com/xdebug/xdebug/archive/653e0443683790877b99e4e7a8adedf84b8e298b.tar.gz
@@ -197,16 +198,18 @@ jobs:
             echo "::error::built PHP $exact, but the plan resolved PHP $PLANNED as the newest patch. Refusing to publish a stale binary."
             exit 1
           fi
+          apcu=$(./buildroot/bin/php -r 'echo phpversion("apcu");')
           redis=$(./buildroot/bin/php -r 'echo phpversion("redis");')
           xdebug=$(./buildroot/bin/php -d "zend_extension=$PWD/buildroot/modules/xdebug.so" -r 'echo phpversion("xdebug");')
           pcov=$(./buildroot/bin/php -d "extension=$PWD/buildroot/modules/pcov.so" -r 'echo phpversion("pcov");')
-          echo "Built PHP $exact with Redis $redis, Xdebug $xdebug and PCOV $pcov"
-          if [[ "$exact" == 8.6.* && "$redis $xdebug $pcov" != "6.4.0RC3 3.6.0alpha1 1.0.13-dev" ]]; then
-            echo "::error::PHP $exact did not build with the pinned Redis, Xdebug and PCOV sources."
+          echo "Built PHP $exact with APCu $apcu, Redis $redis, Xdebug $xdebug and PCOV $pcov"
+          if [[ "$exact" == 8.6.* && "$apcu $redis $xdebug $pcov" != "5.1.29-dev 6.4.0RC3 3.6.0alpha1 1.0.13-dev" ]]; then
+            echo "::error::PHP $exact did not build with the pinned APCu, Redis, Xdebug and PCOV sources."
             exit 1
           fi
           {
             echo "exact=$exact"
+            echo "apcu=$apcu"
             echo "redis=$redis"
             echo "xdebug=$xdebug"
             echo "pcov=$pcov"
@@ -244,6 +247,7 @@ jobs:
           EXACT: ${{ steps.ver.outputs.exact }}
           SERIES: ${{ matrix.series }}
           EXTENSIONS_LIST: ${{ env.SPC_STATIC_EXTENSIONS }}
+          APCU: ${{ steps.ver.outputs.apcu }}
           REDIS: ${{ steps.ver.outputs.redis }}
           XDEBUG: ${{ steps.ver.outputs.xdebug }}
           PCOV: ${{ steps.ver.outputs.pcov }}
@@ -265,6 +269,7 @@ jobs:
 
           PHP: \`$EXACT\` (series \`$SERIES\`)
           Static extensions: \`$EXTENSIONS_LIST\`
+          APCu: \`$APCU\`
           Redis: \`$REDIS\`
           Shared extensions: \`xdebug $XDEBUG\`, \`pcov $PCOV\`
           Runner: \`depot-ubuntu-24.04-16\`
