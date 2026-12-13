@@ -78,7 +78,7 @@ test_latest_patch_fails_when_php_net_is_unreachable() {
 
 test_scheduled_matrix_builds_only_unpublished_patches() {
   assert_equals '[{"series":"8.4","version":"8.4.27"},{"series":"8.5","version":"8.5.12"},{"series":"8.6","version":"8.6.0"}]' \
-    "$(php_ci_static_build_matrix schedule 8.3 8.4 8.5 8.6 2>/dev/null)" \
+    "$(php_ci_static_build_matrix schedule 2>/dev/null)" \
     "a scheduled run should skip published patches and rebuild drafts"
 }
 
@@ -89,13 +89,26 @@ test_scheduled_matrix_is_empty_when_everything_is_published() {
 
 test_manual_matrix_builds_every_series() {
   assert_equals '[{"series":"8.3","version":"8.3.36"},{"series":"8.4","version":"8.4.27"},{"series":"8.5","version":"8.5.12"},{"series":"8.6","version":"8.6.0"}]' \
-    "$(php_ci_static_build_matrix workflow_dispatch 8.3 8.4 8.5 8.6)" \
+    "$(php_ci_static_build_matrix workflow_dispatch)" \
     "a manual run should build every series at its newest patch"
 }
 
+test_manual_matrix_limits_build_to_one_supported_series() {
+  assert_equals '[{"series":"8.6","version":"8.6.0"}]' \
+    "$(php_ci_static_build_matrix workflow_dispatch 8.6)" \
+    "a targeted build should only include the requested series"
+  assert_fails "an unsupported series should fail" php_ci_static_build_matrix workflow_dispatch 8.7
+}
+
 test_matrix_fails_when_any_series_cannot_be_resolved() {
-  assert_fails "an unresolvable series should fail the whole matrix" \
-    php_ci_static_build_matrix workflow_dispatch 8.4 7.9
+  (
+    # shellcheck disable=SC2329
+    php_ci_static_latest_patch() {
+      [[ "$1" != "8.6" ]] || return 1
+      echo "$1.0"
+    }
+    assert_fails "an unresolvable series should fail the whole matrix" php_ci_static_build_matrix push
+  )
 }
 
 test_latest_patch_reads_php_net
@@ -105,6 +118,7 @@ test_latest_patch_fails_when_php_net_is_unreachable
 test_scheduled_matrix_builds_only_unpublished_patches
 test_scheduled_matrix_is_empty_when_everything_is_published
 test_manual_matrix_builds_every_series
+test_manual_matrix_limits_build_to_one_supported_series
 test_matrix_fails_when_any_series_cannot_be_resolved
 
 echo "build plan tests passed"

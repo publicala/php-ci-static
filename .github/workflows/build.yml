@@ -3,6 +3,11 @@ name: Build static PHP
 on:
   # Manual trigger for one-off rebuilds.
   workflow_dispatch:
+    inputs:
+      series:
+        description: PHP series to rebuild (leave blank for all)
+        type: string
+        required: false
   # Auto-rebuild whenever the workflow itself changes on main.
   # Keeps the published binaries in sync with the build config.
   push:
@@ -22,7 +27,7 @@ permissions:
 # Queue instead of cancelling: an idle scheduled run must never cancel a
 # build that is publishing a release.
 concurrency:
-  group: build
+  group: build-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -41,10 +46,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
+          SERIES: ${{ inputs.series }}
         run: |
           set -euo pipefail
           source scripts/build-plan.bash
-          matrix="$(php_ci_static_build_matrix "$EVENT" 8.3 8.4 8.5 8.6)"
+          matrix="$(php_ci_static_build_matrix "$EVENT" "$SERIES")"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "Build matrix: $matrix"
 
@@ -96,6 +102,8 @@ jobs:
           ./spc --version
 
       - name: Install build dependencies
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: ./spc doctor --auto-fix
 
       - name: Cache spc sources

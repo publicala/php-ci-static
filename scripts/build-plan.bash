@@ -28,14 +28,17 @@ php_ci_static_release_is_published() {
 # Print the build matrix as a JSON array of {series, version} objects. A
 # scheduled run builds only the series whose newest patch has no published
 # release yet, so it can poll often and stay idle between PHP releases.
-# Any other event rebuilds every series to validate the build config.
+# Manual runs can select one series. Pushes validate the whole build.
 php_ci_static_build_matrix() {
-  local event="$1"
-  shift
+  local event="$1" requested="${2:-}"
   local series version
-  local entries=()
+  local entries=() supported=(8.3 8.4 8.5 8.6)
 
-  for series in "$@"; do
+  for series in "${supported[@]}"; do
+    if [[ -n "$requested" && "$requested" != "$series" ]]; then
+      continue
+    fi
+
     version="$(php_ci_static_latest_patch "$series")" || return 1
 
     if [[ "$event" == "schedule" ]] && php_ci_static_release_is_published "php-${version}"; then
@@ -47,6 +50,10 @@ php_ci_static_build_matrix() {
   done
 
   if (( ${#entries[@]} == 0 )); then
+    if [[ "$event" != "schedule" ]]; then
+      echo "::error::Unsupported PHP series '$requested'. Choose from ${supported[*]}." >&2
+      return 1
+    fi
     echo '[]'
     return
   fi
