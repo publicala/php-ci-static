@@ -9,7 +9,7 @@ branding:
 
 inputs:
   php-version:
-    description: 'PHP series. Static: 8.3, 8.4, or 8.5. System: 7.4 or 8.1 through 8.5. Homebrew: 8.1 through 8.5.'
+    description: 'PHP series. Static: 8.3 through 8.6. System: 7.4 or 8.1 through 8.6. Homebrew: 8.1 through 8.6.'
     required: true
   runtime:
     description: 'Runtime source: static, system, or homebrew'
@@ -42,20 +42,9 @@ runs:
         INI_VALUES: ${{ inputs.ini-values }}
       run: |
         set -euo pipefail
-        case "$PHP_VERSION" in
-          7.4|8.1|8.2|8.3|8.4|8.5) ;;
-          *)
-            echo "::error::php-version must be one of 7.4, 8.1, 8.2, 8.3, 8.4, 8.5 (got '$PHP_VERSION')"
-            exit 1
-            ;;
-        esac
-        case "$RUNTIME" in
-          static|system|homebrew) ;;
-          *)
-            echo "::error::runtime must be one of static, system, homebrew (got '$RUNTIME')"
-            exit 1
-            ;;
-        esac
+        # shellcheck disable=SC1090,SC1091
+        source "$GITHUB_ACTION_PATH/scripts/runtime-assets.bash"
+        php_ci_static_validate_version "$RUNTIME" "$PHP_VERSION"
         case "$COVERAGE" in
           none|pcov|xdebug) ;;
           *)
@@ -65,13 +54,6 @@ runs:
         esac
         case "$RUNTIME" in
           static)
-            case "$PHP_VERSION" in
-              8.3|8.4|8.5) ;;
-              *)
-                echo "::error::runtime=static supports php-version 8.3, 8.4, or 8.5 (got '$PHP_VERSION')"
-                exit 1
-                ;;
-            esac
             if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
               echo "::error::runtime=static requires Linux/x86_64 (got $(uname -s)/$(uname -m))"
               exit 1
@@ -84,13 +66,6 @@ runs:
             fi
             ;;
           homebrew)
-            case "$PHP_VERSION" in
-              8.1|8.2|8.3|8.4|8.5) ;;
-              *)
-                echo "::error::runtime=homebrew supports php-version 8.1 through 8.5 (got '$PHP_VERSION')"
-                exit 1
-                ;;
-            esac
             if [[ "$(uname -s)" != "Darwin" ]]; then
               echo "::error::runtime=homebrew requires macOS (got $(uname -s))"
               exit 1
@@ -108,8 +83,6 @@ runs:
         if [[ -n "$INI_VALUES" ]]; then
           # Shape-check only; the install step renders the same input into
           # the scan dir. Parser details live with the shared function.
-          # shellcheck disable=SC1090,SC1091
-          source "$GITHUB_ACTION_PATH/scripts/runtime-assets.bash"
           php_ci_static_render_ini_values "$INI_VALUES" >/dev/null
         fi
         echo "runtime=$RUNTIME" >> "$GITHUB_OUTPUT"

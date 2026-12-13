@@ -12,7 +12,7 @@ description: >
 
 inputs:
   php-version:
-    description: PHP series to install. One of 8.3, 8.4, 8.5.
+    description: PHP series to install. One of 8.3, 8.4, 8.5, 8.6.
     default: '8.3'
   coverage:
     description: Coverage driver to load (none, pcov, xdebug).

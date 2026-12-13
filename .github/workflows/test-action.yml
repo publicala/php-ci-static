@@ -96,48 +96,60 @@ jobs:
       - run: npm test
 
   system-runtime:
-    name: System PHP 7.4 container
+    name: System PHP ${{ matrix.php }} container
     runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - php: '7.4'
+            image: php:7.4.33-cli-bullseye@sha256:620a6b9f4d4feef2210026172570465e9d0c1de79766418d3affd09190a7fda5
+          - php: '8.6'
+            image: php:8.6.0-cli-bookworm@sha256:2f60422782f43c2c09507de56c8e9085aebcde8c8316b32332520383802115c4
     container:
-      image: php:7.4.33-cli-bullseye@sha256:620a6b9f4d4feef2210026172570465e9d0c1de79766418d3affd09190a7fda5
+      image: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@v7
 
       - id: setup
         uses: ./
         with:
-          php-version: '7.4'
+          php-version: ${{ matrix.php }}
           runtime: system
 
       - name: Probe
         shell: bash
         env:
+          MATRIX_PHP: ${{ matrix.php }}
           CACHE_HIT: ${{ steps.setup.outputs.runtime-cache-hit }}
         run: |
           set -euo pipefail
-          php -v | grep -F 'PHP 7.4.'
+          php -v | grep -F "PHP ${MATRIX_PHP}."
           composer --version | grep -F 'Composer version'
           [[ "$CACHE_HIT" == 'false' ]] \
             || { echo "::error::system runtime reported cache hit: $CACHE_HIT"; exit 1; }
 
   homebrew-runtime:
-    name: Homebrew PHP 8.5 on macOS
+    name: Homebrew PHP ${{ matrix.php }} on macOS
     runs-on: macos-15
+    strategy:
+      matrix:
+        php: ['8.5', '8.6']
     steps:
       - uses: actions/checkout@v7
 
       - id: setup
         uses: ./
         with:
-          php-version: '8.5'
+          php-version: ${{ matrix.php }}
           runtime: homebrew
 
       - name: Probe
         env:
+          MATRIX_PHP: ${{ matrix.php }}
           CACHE_HIT: ${{ steps.setup.outputs.runtime-cache-hit }}
         run: |
           set -euo pipefail
-          php -v | grep -F 'PHP 8.5.'
+          php -v | grep -F "PHP ${MATRIX_PHP}."
           composer --version | grep -F 'Composer version'
           [[ "$CACHE_HIT" == 'false' ]] \
             || { echo "::error::Homebrew runtime reported cache hit: $CACHE_HIT"; exit 1; }
@@ -228,7 +240,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.3', '8.4', '8.5']
+        php: ['8.3', '8.4', '8.5', '8.6']
         cov: [none, pcov, xdebug]
     steps:
       - uses: actions/checkout@v7
@@ -262,12 +274,12 @@ jobs:
             pcov)
               php --ini | grep -F "$RUNNER_TEMP/php-ci-static/conf.d"
               php -r 'exit(extension_loaded("pcov") ? 0 : 1);'
-              php -m | grep -F pcov
+              php -d "pcov.directory=$PWD/scripts" scripts/test-coverage.php pcov
               ;;
             xdebug)
               php --ini | grep -F "$RUNNER_TEMP/php-ci-static/conf.d"
               php -r 'exit(extension_loaded("xdebug") ? 0 : 1);'
-              php --ri xdebug | grep -F "mode => coverage"
+              php scripts/test-coverage.php xdebug
               ;;
             none)
               # Negative assertions: nothing coverage-related leaks in.
@@ -285,6 +297,22 @@ jobs:
           [[ "$(command -v composer)" == "$ACTION_COMPOSER" ]] \
             || { echo "::error::PATH resolves to $(command -v composer), expected $ACTION_COMPOSER"; exit 1; }
           composer --version | grep -F "Composer version"
+
+  standalone-installer:
+    name: Standalone PHP 8.6 installer
+    runs-on: depot-ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install into a clean directory and verify the configured CLI
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/standalone/bin"
+          export PHP_INI_SCAN_DIR="$RUNNER_TEMP/standalone/conf.d"
+          bash scripts/install-php.bash --php-version 8.6 --ini-values 'memory_limit=512M' \
+            --bin-dir "$bin" --conf-dir "$PHP_INI_SCAN_DIR"
+          "$bin/php" -r 'exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 6 && ini_get("memory_limit") === "512M" ? 0 : 1);'
+          timeout 10 "$bin/php" scripts/test-epoll.php
 
   runtime-cache-reuse:
     name: runtime cache can be reused
@@ -804,6 +832,7 @@ jobs:
       - homebrew-runtime
       - managed-runtime-validation
       - matrix
+      - standalone-installer
       - runtime-cache-reuse
       - ini-values
       - ini-values-jit-with-coverage

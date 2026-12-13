@@ -1,5 +1,29 @@
 #!/usr/bin/env bash
 
+php_ci_static_validate_version() {
+  local runtime="$1" requested="$2" version
+  local versions=(8.3 8.4 8.5 8.6)
+
+  case "$runtime" in
+    static) ;;
+    system) versions=(7.4 8.1 8.2 "${versions[@]}") ;;
+    homebrew) versions=(8.1 8.2 "${versions[@]}") ;;
+    *)
+      php_ci_static_error "runtime must be one of static, system, homebrew (got '$runtime')"
+      return 1
+      ;;
+  esac
+
+  for version in "${versions[@]}"; do
+    if [[ "$requested" == "$version" ]]; then
+      return 0
+    fi
+  done
+
+  php_ci_static_error "runtime=$runtime supports php-version ${versions[*]} (got '$requested')"
+  return 1
+}
+
 php_ci_static_homebrew_formula() {
   local php_version="$1"
 

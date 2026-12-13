@@ -10,7 +10,7 @@
 # environment plumbing.
 #
 # Usage:
-#   install-php.bash --php-version <8.3|8.4|8.5> \
+#   install-php.bash --php-version <8.3|8.4|8.5|8.6> \
 #     [--ini-values 'memory_limit=512M, opcache.enable_cli=1'] \
 #     [--bin-dir /usr/local/bin] \
 #     [--conf-dir /usr/local/etc/php/conf.d]
@@ -42,7 +42,7 @@ source "$script_dir/runtime-assets.bash"
 usage() {
   cat <<'USAGE'
 Usage:
-  install-php.bash --php-version <8.3|8.4|8.5> \
+  install-php.bash --php-version <8.3|8.4|8.5|8.6> \
     [--ini-values 'memory_limit=512M, opcache.enable_cli=1'] \
     [--bin-dir /usr/local/bin] \
     [--conf-dir /usr/local/etc/php/conf.d]
@@ -69,13 +69,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-case "$php_version" in
-  8.3|8.4|8.5) ;;
-  *)
-    php_ci_static_error "--php-version must be one of 8.3, 8.4, 8.5 (got '${php_version}')"
-    exit 1
-    ;;
-esac
+php_ci_static_validate_version static "$php_version"
 
 if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
   php_ci_static_error "publicala/php-ci-static only ships Linux x86_64 binaries (got $(uname -s)/$(uname -m))"

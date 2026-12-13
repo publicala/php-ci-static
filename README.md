@@ -7,15 +7,15 @@ PHP runtime setup for PLA CI. The default installs a pre-built static PHP CLI fr
 ```yaml
 - uses: publicala/php-ci-static@v1
   with:
-    php-version: '8.4'
+    php-version: '8.6'
     coverage: pcov           # optional, default: none
 ```
 
-That's it. The action resolves the current `8.4` binary release, restores the verified runtime assets from GitHub's cache when available, puts both `php` and `composer` on `PATH`, and (if `coverage` is set) auto-loads the coverage driver via `PHP_INI_SCAN_DIR` so subsequent `php` calls see it automatically.
+The action resolves the current `8.6` binary release, restores the verified runtime assets from GitHub's cache when available, puts both `php` and `composer` on `PATH`, and (if `coverage` is set) auto-loads the coverage driver via `PHP_INI_SCAN_DIR` so subsequent `php` calls see it automatically.
 
 ## Runtime sources
 
-`runtime: static` is the default. It supports PHP 8.3, 8.4, and 8.5 on Linux x86_64. Use it for normal CI jobs.
+`runtime: static` is the default. It supports PHP 8.3 through 8.6 on Linux x86_64. Use it for normal CI jobs.
 
 `runtime: system` validates a PHP runtime that is already on `PATH` and installs Composer. Its main use is an official PHP container for compatibility checks that need an older PHP series:
 
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: publicala/php-ci-static@v1
         with:
-          php-version: '8.5'
+          php-version: '8.6'
           runtime: homebrew
 ```
 
@@ -62,7 +62,7 @@ npm run hooks:install
 
 | Input | Required | Default | Accepted values |
 | --- | --- | --- | --- |
-| `php-version` | yes | n/a | Static: `8.3`, `8.4`, `8.5`. System: `7.4`, `8.1` through `8.5`. Homebrew: `8.1` through `8.5` |
+| `php-version` | yes | n/a | Static: `8.3` through `8.6`. System: `7.4`, `8.1` through `8.6`. Homebrew: `8.1` through `8.6` |
 | `runtime` | no | `static` | `static`, `system`, `homebrew` |
 | `coverage` | no | `none` | `none`, `pcov`, `xdebug` |
 | `ini-values` | no | `''` | Comma-separated `key=value` pairs |
@@ -199,7 +199,7 @@ Outputs: `cache-hit` (true on exact match) and `cache-key` (`composer-<runner.os
 
 The composite is read-only by design. It does not run `composer install` and does not save the cache. Both are decisions the caller's seed job owns, because install policy (skip-on-cache-hit, always-install, `--prefer-dist`, etc.) and save policy (always, only on miss) vary too much to fold into a default.
 
-Scope: same as the root action's static source. Linux x86_64 with PHP 8.3, 8.4, or 8.5. For monorepo or non-root Composer setups, point `dependency-path` at the right files.
+The vendor action supports PHP 8.3 through 8.6 on Linux x86_64. For monorepo or non-root Composer setups, point `dependency-path` at the right files.
 
 ## Why
 
@@ -224,6 +224,7 @@ Every build publishes one immutable release per PHP patch, tagged `php-<version>
 - `channels/8.3` points at the newest `php-8.3.*` release
 - `channels/8.4` points at the newest `php-8.4.*` release
 - `channels/8.5` points at the newest `php-8.5.*` release
+- `channels/8.6` points at the newest `php-8.6.*` release
 
 The organization enforces immutable releases, so binaries can no longer be overwritten in place. Publishing each patch as its own immutable release (and sliding a tiny text pointer instead of the assets) keeps "latest" working while every published binary stays tamper-proof and verifiable. The action fails when it cannot read the pointer, so it never installs an older patch than the channel serves.
 
@@ -256,13 +257,26 @@ xmlreader   xmlwriter   zip         zlib
 
 `imagick` draws SVG text with the runner's DejaVu Sans, which the action maps for ImageMagick through `MAGICK_CONFIGURE_PATH`: the static build reads no fontconfig. A runner without that font, or any font `fc-match` names, gets a warning, and Imagick then fails on SVG text with `UnableToReadFont`.
 
-`mbstring` ships with oniguruma support enabled, so `mb_split`, `mb_ereg`, `mb_ereg_match`, and friends all work. Laravel's `Illuminate\Support\Str` depends on this.
+`mbstring` includes Oniguruma for applications that use `mb_split`, `mb_ereg` or `mb_ereg_match`. PHP 8.6 emits a deprecation notice when you call these functions. The action leaves PHP's error reporting settings unchanged.
 
 ### Shared (downloaded separately)
 
 ```
 pcov, xdebug
 ```
+
+### PHP 8.6 extension versions
+
+The PHP 8.6.0 binary uses these upstream revisions for compatibility with the PHP 8.6 APIs.
+
+| Extension | Version | Loading |
+| --- | --- | --- |
+| APCu | [5.1.29-dev](https://github.com/krakjoe/apcu/commit/5f76aa6322da038885e4eeb2b59f9708a4266206) | Built in |
+| Redis | [6.4.0RC3](https://github.com/phpredis/phpredis/releases/tag/6.4.0RC3) | Built in |
+| PCOV | [1.0.13-dev](https://github.com/krakjoe/pcov/commit/3795c08561d69ca7f55f693492de59a65a6a182d) | `coverage: pcov` |
+| Xdebug | [3.6.0alpha1](https://xdebug.org/updates#x_3_6_0alpha1) | `coverage: xdebug` |
+
+The build verifies that both drivers record executed lines before publishing the release.
 
 ### What's intentionally not in here
 
@@ -280,7 +294,7 @@ For Forge, dev containers, raw shell, or any non-Actions runner, `scripts/instal
 base=https://raw.githubusercontent.com/publicala/php-ci-static/v1/scripts
 curl -fsSL -O "$base/runtime-assets.bash"
 curl -fsSL -O "$base/install-php.bash"
-bash install-php.bash --php-version 8.4 --ini-values 'memory_limit=512M, opcache.enable_cli=1'
+bash install-php.bash --php-version 8.6 --ini-values 'memory_limit=512M, opcache.enable_cli=1'
 php -v
 ```
 
@@ -312,14 +326,22 @@ The composite action follows semver-style sliding tags:
 
 Breaking input changes will ship as `@v2`. See [CHANGELOG.md](CHANGELOG.md).
 
-Releases are cut automatically by `.github/workflows/release.yml`: bumping the top `## vX.Y.Z` header in `CHANGELOG.md` and merging to `main` creates the immutable `vX.Y.Z` tag, force-moves the sliding `vX` tag, and publishes a GitHub Release whose body is the matching CHANGELOG block. The workflow is idempotent (re-running on a commit whose top version is already tagged is a no-op), and a PR check fails if the top header drifts from the `## vX.Y.Z` shape.
+The [CI workflow](.github/workflows/test-action.yml) publishes the action after all checks pass on `main`. The top `## vX.Y.Z` entry in `CHANGELOG.md` sets the immutable tag and release notes. The workflow moves the matching major tag to the same commit.
 
 ## Build
 
-A plan job asks php.net for the newest patch of 8.3, 8.4, and 8.5, then builds each one on `depot-ubuntu-24.04-16`. A cron polls every four hours and builds only the patches that have no published release yet, so a PHP security release ships within hours. `workflow_dispatch` and any push to `main` that touches `.github/workflows/build.yml` or `scripts/build-plan.bash` rebuild every series. The build fails if the binary does not report the planned patch. Each successful run publishes an immutable `php-<version>` release (a no-op if that patch is already published) and repoints `channels/<series>` at it.
+The [build workflow](.github/workflows/build.yml) checks php.net every four hours for the latest patch of each series from PHP 8.3 through 8.6. It builds unpublished patches on `depot-ubuntu-24.04-16`. Changes to the workflow, build plan or coverage test on `main` rebuild all series. Only `main` can publish an immutable `php-<version>` release and advance `channels/<series>`.
+
+To test one series on a branch, run the following command. Omit `-f series=8.6` to build every series.
+
+```bash
+gh workflow run build.yml --ref "$(git branch --show-current)" -f series=8.6
+```
+
+When adding a series, publish and verify the binary and channel first. Then enable the series in the installer and action. The action tests download the published assets.
 
 ## Scope
 
-The default static source supports Linux x86_64 with PHP 8.3, 8.4, or 8.5. It uses NTS, enables JIT, and strips the binary. The system source supports PHP 7.4 or 8.1 through 8.5 when the exact requested series is already on `PATH`. The Homebrew source supports PHP 8.1 through 8.5 on macOS.
+The default static runtime supports PHP 8.3 through 8.6 on Linux x86_64. It uses NTS, enables JIT, and strips the binary. The system source supports PHP 7.4 or 8.1 through 8.6 when the exact requested series is already on `PATH`. The Homebrew source supports PHP 8.1 through 8.6 on macOS.
 
-All extensions are linked statically into the binary. Only libc is dynamic (glibc). Every Ubuntu / Debian / Depot CI runner ships glibc, so the binary works out of the box. The dynamic libc is what allows `xdebug.so` and `pcov.so` to load via `zend_extension`. musl-static binaries cannot dlopen shared modules.
+The CLI links its built-in extensions statically. It links glibc dynamically so PHP can load `xdebug.so` via `zend_extension` and `pcov.so` via `extension`.

@@ -55,11 +55,36 @@ make_case() {
   mkdir -p "$release" "$dist" "$work"
 }
 
+test_supported_versions() {
+  local runtime version
+
+  for runtime in static system homebrew; do
+    for version in 8.3 8.4 8.5 8.6; do
+      php_ci_static_validate_version "$runtime" "$version"
+    done
+
+    for version in '' 8.0 8.6.0 8.60 8.7 '8.*'; do
+      assert_fails "$runtime must reject '$version'" php_ci_static_validate_version "$runtime" "$version"
+    done
+  done
+
+  for version in 8.1 8.2; do
+    php_ci_static_validate_version system "$version"
+    php_ci_static_validate_version homebrew "$version"
+    assert_fails "static must reject $version" php_ci_static_validate_version static "$version"
+  done
+
+  php_ci_static_validate_version system 7.4
+  assert_fails "static must reject 7.4" php_ci_static_validate_version static 7.4
+  assert_fails "homebrew must reject 7.4" php_ci_static_validate_version homebrew 7.4
+  assert_fails "unknown runtimes must fail" php_ci_static_validate_version unknown 8.6
+}
+
 (
   brew() {
-    [[ "$*" == 'info php@8.5' ]]
+    [[ "$*" == 'info php@8.6' ]]
   }
-  assert_equals 'php@8.5' "$(php_ci_static_homebrew_formula 8.5)" \
+  assert_equals 'php@8.6' "$(php_ci_static_homebrew_formula 8.6)" \
     'Prefer the versioned Homebrew formula when available'
 )
 
@@ -67,7 +92,7 @@ make_case() {
   brew() {
     return 1
   }
-  assert_equals 'php' "$(php_ci_static_homebrew_formula 8.5)" \
+  assert_equals 'php' "$(php_ci_static_homebrew_formula 8.6)" \
     'Use the default Homebrew formula when the versioned formula is absent'
 )
 
@@ -313,6 +338,7 @@ test_corrupt_compressed_asset_fails
 test_missing_checksum_entry_fails_without_exiting
 test_runtime_cache_ready_verifies_every_asset
 test_runtime_cache_missing_checksum_returns_failure
+test_supported_versions
 test_render_ini_values_renders_one_line_per_directive
 test_render_ini_values_keeps_comma_values_intact
 test_render_ini_values_quotes_values_the_ini_lexer_would_mangle
