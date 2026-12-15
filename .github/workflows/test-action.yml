@@ -93,7 +93,11 @@ jobs:
 
       - run: npm ci
 
+      # The shellcheck package looks up its binary's latest release through
+      # the GitHub API, which rate-limits anonymous calls from shared runners.
       - run: npm test
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   system-runtime:
     name: System PHP ${{ matrix.php }} container
