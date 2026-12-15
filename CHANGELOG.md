@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.11.0
+
+- `setup-php-vendor` installs `vendor/` on a cache miss instead of failing.
+  A runner can report a miss for a key that other jobs of the same run
+  restore, which failed healthy consumer jobs. With `fail-on-cache-miss`
+  unset, a miss now runs `composer install --no-scripts` from
+  `composer.lock` and leaves a notice naming the key. `'true'` still fails
+  the step and `'false'` still returns without installing. `cache-hit` still reports the restore,
+  so a seed job saves the cache after the install.
+
 ## v1.10.0
 
 - Set `php-version: '8.6'` to use PHP 8.6 with the static, system or

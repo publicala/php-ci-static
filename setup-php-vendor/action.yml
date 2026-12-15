@@ -5,10 +5,11 @@ description: >
   fan-out CI workflows where one build job seeds vendor/ once and many
   consumer jobs (lint, static analysis, tests) read it back.
 
-  Read-only by design. The action restores the cache and exposes the
-  resolved key; saving is the caller's responsibility (typically a single
-  `actions/cache/save@v5` step in the seed job, keyed by this action's
-  `cache-key` output for drift-free symmetry with consumers).
+  By default a cache miss installs vendor/ from composer.lock, so a missing
+  cache costs time instead of failing the job. Saving is the caller's responsibility
+  (typically a single `actions/cache/save@v5` step in the seed job, keyed
+  by this action's `cache-key` output for drift-free symmetry with
+  consumers).
 
 inputs:
   php-version:
@@ -31,11 +32,11 @@ inputs:
       composer.lock
   fail-on-cache-miss:
     description: >
-      When 'true' (default), a cache miss fails the step. Consumers in
-      a fan-out topology should leave this on so a missing cache points
-      at the seed job instead of producing a vendor-less binary later.
-      Seed jobs that double as their own producer should set 'false'.
-    default: 'true'
+      What a cache miss does. Unset (default), it runs `composer install`
+      from composer.lock at the workspace root. 'true' fails the step.
+      'false' returns without installing, for jobs that run their own
+      install.
+    default: ''
 
 outputs:
   cache-hit:
@@ -77,4 +78,24 @@ runs:
       with:
         path: vendor
         key: ${{ steps.key.outputs.value }}
-        fail-on-cache-miss: ${{ inputs.fail-on-cache-miss }}
+        fail-on-cache-miss: ${{ inputs.fail-on-cache-miss == 'true' }}
+
+    # A runner can report a miss for a key that other jobs of the same run
+    # restore, so a miss reinstalls instead of failing. --no-scripts keeps
+    # the install from depending on an application environment the job may
+    # not have prepared yet.
+    - name: Install vendor on a cache miss
+      if: inputs.fail-on-cache-miss == '' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CACHE_KEY: ${{ steps.key.outputs.value }}
+      run: |
+        set -euo pipefail
+        # Composer resolves fresh versions from a lock without packages, so
+        # only a real lock file counts.
+        if ! php -r 'exit(is_array(json_decode((string) @file_get_contents("composer.lock"), true)["packages"] ?? null) ? 0 : 1);'; then
+          echo "::error::No vendor cache for ${CACHE_KEY}, and no locked composer.lock at the workspace root to install from. Commit composer.lock, or set fail-on-cache-miss." >&2
+          exit 1
+        fi
+        echo "::notice::No vendor cache for ${CACHE_KEY}. Installing it from composer.lock."
+        composer install --no-interaction --no-progress --prefer-dist --no-scripts

@@ -160,8 +160,8 @@ ini-values: |
 For fan-out CI topologies, where one build job seeds `vendor/` and many consumer jobs (lint, phpstan, tests) read it back, `publicala/php-ci-static/setup-php-vendor@v1` bundles the PHP install with a Composer vendor restore in one step:
 
 ```yaml
-# Seed (build) job. Runs composer install, saves the cache under the
-# composite's resolved key.
+# Seed (build) job. The composite installs vendor/ on a miss, and the job
+# saves it under the composite's resolved key.
 build:
   runs-on: depot-ubuntu-24.04
   steps:
@@ -170,9 +170,6 @@ build:
       uses: publicala/php-ci-static/setup-php-vendor@v1
       with:
         php-version: '8.4'
-        fail-on-cache-miss: 'false'   # seed job: a miss is expected
-    - if: steps.setup.outputs.cache-hit != 'true'
-      run: composer install --no-progress --prefer-dist --no-interaction
     - if: steps.setup.outputs.cache-hit != 'true'
       uses: actions/cache/save@v5
       with:
@@ -193,13 +190,31 @@ test:
     - run: vendor/bin/pest --coverage
 ```
 
-Inputs: `php-version`, `coverage`, `ini-values` (all forwarded to the root action), plus `dependency-path` (multi-line glob list, defaults to `composer.json` + `composer.lock`) and `fail-on-cache-miss` (default `'true'`, consumer-side a missing cache hard-fails so the operator is pointed at the seed job instead of seeing a vendor-less binary later).
+Inputs: `php-version`, `coverage`, `ini-values` (all forwarded to the root action), plus `dependency-path` (multi-line glob list, defaults to `composer.json` + `composer.lock`) and `fail-on-cache-miss`.
+
+By default, a cache miss runs a Composer install, and the job fails only if that install cannot complete. A runner can report a miss for a key that other jobs of the same run restore, and the seed job fails on its own when it breaks. `fail-on-cache-miss` sets what a miss does:
+
+| Value | On a miss |
+| --- | --- |
+| Unset (default) | Runs `composer install --no-scripts` from `composer.lock` at the workspace root, with a notice that names the key. Fails if `composer.lock` is missing or has no `packages`. |
+| `'true'` | Fails the step. |
+| `'false'` | Returns without installing, for jobs that run their own install. |
+
+Private registries need credentials in every job that can miss, not only in the seed job. Set them as `COMPOSER_AUTH` on the composite step. `toJSON()` escapes each secret:
+
+```yaml
+- uses: publicala/php-ci-static/setup-php-vendor@v1
+  env:
+    COMPOSER_AUTH: '{"http-basic":{"composer.example.com":{"username":${{ toJSON(secrets.REGISTRY_USERNAME) }},"password":${{ toJSON(secrets.REGISTRY_PASSWORD) }}}}}'
+  with:
+    php-version: '8.4'
+```
 
 Outputs: `cache-hit` (true on exact match) and `cache-key` (`composer-<runner.os>-php-<version>-<hash>`). Reuse `cache-key` verbatim in the seed job's `actions/cache/save@v5` step. That's the contract that keeps producer and consumer keys from drifting.
 
-The composite is read-only by design. It does not run `composer install` and does not save the cache. Both are decisions the caller's seed job owns, because install policy (skip-on-cache-hit, always-install, `--prefer-dist`, etc.) and save policy (always, only on miss) vary too much to fold into a default.
+The composite never saves the cache. Save policy (always, only on miss) belongs to the seed job. A job that needs another install policy, such as running Composer scripts, sets `fail-on-cache-miss: 'false'` and runs its own install.
 
-The vendor action supports PHP 8.3 through 8.6 on Linux x86_64. For monorepo or non-root Composer setups, point `dependency-path` at the right files.
+The vendor action supports PHP 8.3 through 8.6 on Linux x86_64. It restores and installs `vendor/` at the workspace root. For non-root Composer setups, point `dependency-path` at the right files and set `fail-on-cache-miss: 'false'` to install in the right directory yourself.
 
 ## Why
 
