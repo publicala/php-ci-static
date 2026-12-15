@@ -559,6 +559,8 @@ jobs:
             || { echo "::error::missing or malformed hash suffix in $KEY"; exit 1; }
           [[ "$HIT" != "true" ]] \
             || { echo "::error::expected cache-hit=false on first run, got '$HIT'"; exit 1; }
+          [[ ! -e vendor ]] \
+            || { echo "::error::fail-on-cache-miss=false must not install"; exit 1; }
 
       - name: php-version flows into the key
         run: |
@@ -686,6 +688,62 @@ jobs:
       - run: |
           [[ "${{ steps.bad.outcome }}" == "failure" ]] \
             || { echo "::error::expected fail-on-cache-miss=true to fail on miss, got '${{ steps.bad.outcome }}'"; exit 1; }
+
+  setup-php-vendor-installs-on-miss:
+    name: setup-php-vendor installs vendor on a miss by default
+    runs-on: depot-ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # Unique-per-run hash so the cache cannot hit. The lock has a packages
+      # entry so Composer installs from it instead of resolving.
+      - name: Seed unique locked fixture
+        run: |
+          set -euo pipefail
+          echo "{\"name\":\"pub/fixture\",\"description\":\"${{ github.run_id }}-${{ github.run_attempt }}\",\"require\":{}}" > composer.json
+          echo '{"content-hash":"b0c23646c99bf639e632dbeddd9c012b","packages":[],"packages-dev":[],"aliases":[],"minimum-stability":"stable","stability-flags":{},"prefer-stable":false,"prefer-lowest":false,"platform":{},"platform-dev":{},"plugin-api-version":"2.6.0"}' > composer.lock
+          sha256sum composer.lock > lock.sha256
+
+      - id: setup
+        uses: ./setup-php-vendor
+        with:
+          php-version: '8.4'
+
+      - name: Assert the install ran and the outputs report the miss
+        env:
+          HIT: ${{ steps.setup.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          [[ -f vendor/autoload.php ]] \
+            || { echo "::error::expected vendor/autoload.php after a miss"; exit 1; }
+          [[ "$HIT" != "true" ]] \
+            || { echo "::error::expected cache-hit to report the miss, got '$HIT'"; exit 1; }
+          sha256sum --check --quiet lock.sha256 \
+            || { echo "::error::the install rewrote composer.lock"; exit 1; }
+
+  setup-php-vendor-miss-without-lock-fails:
+    name: setup-php-vendor fails on a miss with no composer.lock
+    runs-on: depot-ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Seed unique fixture without a lock
+        run: echo "{\"name\":\"pub/fixture\",\"description\":\"${{ github.run_id }}-${{ github.run_attempt }}\"}" > composer.json
+
+      - id: bad
+        # pla-stack:allow-continue-on-error negative test. This step is meant to fail. The next step asserts steps.bad.outcome == failure
+        continue-on-error: true
+        uses: ./setup-php-vendor
+        with:
+          php-version: '8.4'
+          dependency-path: composer.json
+
+      - run: |
+          set -euo pipefail
+          [[ "${{ steps.bad.outcome }}" == "failure" ]] \
+            || { echo "::error::expected a miss without composer.lock to fail, got '${{ steps.bad.outcome }}'"; exit 1; }
+          [[ ! -e vendor ]] \
+            || { echo "::error::expected no install without composer.lock"; exit 1; }
 
   setup-php-vendor-ini-values-passthrough:
     name: setup-php-vendor passes ini-values through to php-ci-static
@@ -845,6 +903,8 @@ jobs:
       - setup-php-vendor-dependency-path
       - setup-php-vendor-empty-deps-fails
       - setup-php-vendor-fail-on-cache-miss
+      - setup-php-vendor-installs-on-miss
+      - setup-php-vendor-miss-without-lock-fails
       - setup-php-vendor-ini-values-passthrough
       - validate
       - guard-changelog-bump
