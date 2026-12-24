@@ -254,7 +254,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: php-${{ steps.ver.outputs.exact }}
+          TAG: ${{ matrix.tag }}
           EXACT: ${{ steps.ver.outputs.exact }}
           SERIES: ${{ matrix.series }}
           EXTENSIONS_LIST: ${{ env.SPC_STATIC_EXTENSIONS }}
@@ -264,16 +264,19 @@ jobs:
           PCOV: ${{ steps.ver.outputs.pcov }}
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        # The organization enforces immutable releases, so each PHP patch is
-        # published exactly once under php-<version> and is never edited or
-        # re-uploaded. A rebuild of an existing patch is a no-op on the release.
+        # The organization enforces immutable releases, so each tag is
+        # published exactly once and is never edited or re-uploaded. A rebuild
+        # under an existing tag is a no-op on the release. Give the patch a
+        # revision in scripts/build-plan.bash to publish a second build of it.
         # The mutable channels/<series> pointer is repointed on every run, so
         # the action always resolves the newest binary without overwriting any
         # release. See the channels branch for the pointer format.
         run: |
           set -euo pipefail
+          source scripts/build-plan.bash
 
-          BASE="$GITHUB_SERVER_URL/$REPO/releases/download/$TAG"
+          RELEASES="$GITHUB_SERVER_URL/$REPO/releases/download"
+          BASE="$RELEASES/$TAG"
 
           cat > release-notes.md <<EOF
           Built by static-php-cli on $(date -u +%FT%TZ)
@@ -411,7 +414,7 @@ jobs:
                 done
 
                 if [[ "$raw_differs" == "true" ]]; then
-                  echo "::warning::rebuilt $TAG differs from the published immutable release. Immutability blocks updating its assets, so these bytes will not ship. Bump the PHP patch to release new binaries."
+                  echo "::warning::rebuilt $TAG differs from the published immutable release. Immutability blocks updating its assets, so these bytes will not ship. Give PHP $EXACT a new revision in scripts/build-plan.bash to release them."
                 fi
               fi
               rm -rf "$pubdir"
@@ -432,7 +435,7 @@ jobs:
             gh release create "$TAG" \
               "${ASSETS[@]}" \
               --target "$GITHUB_SHA" \
-              --title "PHP $EXACT (static, linux x86_64)" \
+              --title "PHP ${TAG#php-} (static, linux x86_64)" \
               --notes-file release-notes.md
           fi
 
@@ -450,7 +453,7 @@ jobs:
           # yields the blob SHA and the current pointer, and tells a real 404
           # (first write) apart from a transient error worth retrying, so a blip
           # can never empty the pointer and skip the regression check.
-          ENCODED="$(printf '%s\n' "$BASE" | base64 | tr -d '\n')"
+          ENCODED="$(php_ci_static_channel_pointer "$RELEASES" "$EXACT" "$TAG" | base64 | tr -d '\n')"
           updated=false
           for attempt in 1 2 3 4 5; do
             read_err="$(mktemp)"
@@ -458,7 +461,7 @@ jobs:
               CURRENT_SHA="$(jq -r '.sha // empty' <<< "$obj")"
               # || true scopes to the local decode only (the network/auth failure
               # is handled by the elif/else), so malformed content reads as empty.
-              current_base="$(jq -r '.content // empty' <<< "$obj" | base64 -d 2>/dev/null | head -n1 | tr -d '[:space:]' || true)"
+              current_base="$(jq -r '.content // empty' <<< "$obj" | base64 -d 2>/dev/null | tail -n1 | tr -d '[:space:]' || true)"
             elif grep -qiE 'HTTP 404|Not Found' "$read_err"; then
               CURRENT_SHA="" # file absent, this is the first write
               current_base=""
@@ -471,17 +474,15 @@ jobs:
             fi
             rm -f "$read_err"
 
-            # Advance only. If the channel already serves a newer patch, leave it.
+            # Advance only. If the channel already serves a newer build, leave it.
             # Match on the final path segment (the release tag) so the repo name
             # "php-ci-static" earlier in the URL cannot pose as a php-<version> tag.
             current_tag="${current_base##*/}"
             case "$current_tag" in
               php-*)
-                current_ver="${current_tag#php-}"
-                newest="$(printf '%s\n%s\n' "$current_ver" "$EXACT" | sort -V | tail -n1)"
-                if [[ "$current_ver" != "$EXACT" && "$newest" == "$current_ver" ]]; then
-                  echo "::warning::channels/$SERIES already points at php-$current_ver, newer than this build's php-$EXACT. Leaving the pointer unchanged."
-                  echo "Pointer channels/$SERIES left at php-$current_ver"
+                if php_ci_static_tag_is_older "$TAG" "$current_tag"; then
+                  echo "::warning::channels/$SERIES already points at $current_tag, newer than this build's $TAG. Leaving the pointer unchanged."
+                  echo "Pointer channels/$SERIES left at $current_tag"
                   exit 0
                 fi
                 ;;

@@ -262,12 +262,14 @@ The slow path triggers whenever a runner reports `RUNNER_ENVIRONMENT=self-hosted
 
 ## Available releases
 
-Every build publishes one immutable release per PHP patch, tagged `php-<version>` (for example `php-8.4.21`). A mutable pointer on the `channels` branch records the newest release for each series, and the action reads it to resolve the right binary:
+Every build publishes one immutable release per PHP patch, tagged `php-<version>` (for example `php-8.4.21`). A second build of the same patch ships as `php-<version>-r<revision>` (`php-8.4.21-r1`). A mutable pointer on the `channels` branch records the newest release for each series, and the action reads it to resolve the right binary:
 
 - `channels/8.3` points at the newest `php-8.3.*` release
 - `channels/8.4` points at the newest `php-8.4.*` release
 - `channels/8.5` points at the newest `php-8.5.*` release
 - `channels/8.6` points at the newest `php-8.6.*` release
+
+A pointer to a revision has two lines: the plain `php-<version>` release, then the revision. Action versions before v1.12.0 read the first line and accept only `php-<version>` tags, so a workflow that pins one keeps the first build.
 
 The organization enforces immutable releases, so binaries can no longer be overwritten in place. Publishing each patch as its own immutable release (and sliding a tiny text pointer instead of the assets) keeps "latest" working while every published binary stays tamper-proof and verifiable. The action fails when it cannot read the pointer, so it never installs an older patch than the channel serves.
 
@@ -373,7 +375,9 @@ The [CI workflow](.github/workflows/test-action.yml) publishes the action after 
 
 ## Build
 
-The [build workflow](.github/workflows/build.yml) checks php.net every four hours for the latest patch of each series from PHP 8.3 through 8.6. It builds unpublished patches on `depot-ubuntu-24.04-16`. Changes to the workflow, build plan or coverage test on `main` rebuild all series. Only `main` can publish an immutable `php-<version>` release and advance `channels/<series>`.
+The [build workflow](.github/workflows/build.yml) checks php.net every four hours for the latest patch of each series from PHP 8.3 through 8.6. It builds unpublished patches on `depot-ubuntu-24.04-16`. Changes to the workflow, build plan or coverage test on `main` rebuild all series. Only `main` can publish an immutable release and advance `channels/<series>`.
+
+A build under a published tag does not ship. To release a build change for the current patches, give them a revision in `php_ci_static_release_tag` (`scripts/build-plan.bash`).
 
 To test one series on a branch, run the following command. Omit `-f series=8.6` to build every series.
 
