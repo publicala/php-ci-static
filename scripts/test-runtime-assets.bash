@@ -270,6 +270,18 @@ test_resolve_release_base_reads_channel_pointer() {
     "resolver should return the release base the pointer names"
 }
 
+test_resolve_release_base_reads_the_last_line_of_the_pointer() {
+  make_case pointer-revision
+  printf '%s\r\n' \
+    'https://github.com/publicala/php-ci-static/releases/download/php-8.3.99' \
+    'https://github.com/publicala/php-ci-static/releases/download/php-8.3.99-r2' \
+    '' > "$case_dir/8.3"
+
+  assert_equals 'https://github.com/publicala/php-ci-static/releases/download/php-8.3.99-r2' \
+    "$(PHP_CI_STATIC_POINTER_BASE="file://$case_dir" php_ci_static_resolve_release_base 8.3)" \
+    "resolver should return the newest build of the patch"
+}
+
 test_resolve_release_base_rejects_series_mismatch() {
   make_case pointer-mismatch
   printf 'https://github.com/publicala/php-ci-static/releases/download/php-8.3.99\n' > "$case_dir/8.4"
@@ -364,6 +376,7 @@ test_render_ini_values_keeps_comma_values_intact
 test_render_ini_values_quotes_values_the_ini_lexer_would_mangle
 test_render_ini_values_rejects_malformed_pair
 test_resolve_release_base_reads_channel_pointer
+test_resolve_release_base_reads_the_last_line_of_the_pointer
 test_resolve_release_base_rejects_series_mismatch
 test_resolve_release_base_fails_when_pointer_unreachable
 test_resolve_release_base_rejects_frozen_latest_release
