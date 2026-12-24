@@ -40,11 +40,17 @@ done
 
 [[ "$(php -d opcache.enable_cli=0 -r 'echo ini_get("opcache.enable_cli");')" == 0 ]] || fail "-d cannot turn the CLI cache off"
 
-# The built-in web server keeps its shared memory.
-echo '<?php echo PHP_SAPI, " ", (int) ini_get("opcache.file_cache_only");' > "$work/router.php"
+# A test suite includes the same files again for every test.
+echo '<?php return fn (array $names) => array_map(fn ($name) => strtoupper($name), $names);' > "$work/repeated.php"
+touch -d '1 minute ago' "$work/repeated.php"
+growth="$(php -r 'include $argv[1]; $before = memory_get_usage(); for ($i = 0; $i < 1000; $i++) { include $argv[1]; } echo memory_get_usage() - $before;' "$work/repeated.php")"
+(( growth < 100000 )) || fail "including one file 1000 times kept $growth bytes"
+
+# The built-in web server does not read the CLI's settings.
+echo '<?php echo PHP_SAPI, " ", ini_get("opcache.file_cache") ?: "none";' > "$work/router.php"
 php -S 127.0.0.1:18099 "$work/router.php" >/dev/null 2>&1 &
 server=$!
 response="$(curl --retry 10 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:18099)"
-[[ "$response" == "cli-server 0" ]] || fail "php -S must not use the CLI's file-only cache (got '$response')"
+[[ "$response" == "cli-server none" ]] || fail "php -S must not use the CLI's file cache (got '$response')"
 
 echo "CLI OPcache tests passed"

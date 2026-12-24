@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.12.1
+
+- `cli-opcache` no longer makes long processes grow. PHP kept a copy of a
+  file's opcodes for every include, about 0.85 MB for each test of a Laravel
+  suite, and a worker could reach its `memory_limit`. Four parallel test
+  workers now peak at 1.8 GB together instead of 3.8 GB. A short command gives
+  back part of its gain: `php artisan` takes 80 ms, against 58 ms before and
+  160 ms without the input.
+
 ## v1.12.0
 
 - Every PHP process exits 10 ms sooner. Imagick sleeps that long at exit to

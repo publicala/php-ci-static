@@ -83,15 +83,15 @@ Each PHP command compiles every file it loads. With `cli-opcache: true`, the fir
 
 | Command                                        | Without | With   |
 | ---------------------------------------------- | ------- | ------ |
-| `php artisan --version`                        | 172 ms  | 62 ms  |
-| One Pest unit test file                        | 472 ms  | 298 ms |
-| The full suite, `pest --parallel`, empty cache | 60 s    | 55 s   |
+| `php artisan --version`                        | 160 ms  | 80 ms  |
+| One Pest unit test file                        | 500 ms  | 353 ms |
+| The full suite, `pest --parallel`, empty cache | 64 s    | 58 s   |
 
 The first command that loads a file pays to optimize and store it (the first `artisan` took 395 ms), so a job that runs one command gains nothing. The input is off by default because it changes how PHP runs:
 
 - The cache ignores compiler settings. A command that sets one with `-d` (`zend.assertions`, `short_open_tag`) also needs `-d opcache.enable_cli=0`, or it runs opcodes compiled with another value.
 - PHP does not start when it cannot write the cache, which only the runner's user can. Leave the input off in a job that runs PHP as another user or in a read-only sandbox.
-- Each process keeps the opcodes it loads in its own memory, 40 to 70 MB more for PHPStan. Raise a `--memory-limit` that sits close to a command's peak.
+- Each process maps up to 128 MB of shared memory for the opcodes it loads, outside `memory_limit`. Once that is full, every further include of a file keeps a copy until the process exits. A suite that fills it needs a larger `opcache.memory_consumption`.
 - It needs `runtime: static` and `coverage: none`. OPcache removes lines that pcov then reports as never run.
 - It needs PHP 8.5 or later. Before that, OPcache hides a file's compile-time deprecations from `set_error_handler()` when it stores the file, so PHPUnit misses them.
 - Changed files are compiled again. OPcache compares modification times to the second, so only a tool that rewrites a file and restores its old modification time leaves a stale copy.

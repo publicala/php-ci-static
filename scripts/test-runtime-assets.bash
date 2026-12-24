@@ -221,7 +221,6 @@ test_enable_cli_opcache_writes_the_ini_beside_the_binary() {
 
   assert_file_equals "$case_dir/bin/php-cli.ini" "opcache.enable_cli=1
 opcache.file_cache=\"$case_dir/opcache\"
-opcache.file_cache_only=1
 opcache.record_warnings=1"
   assert_equals '700' "$(stat -c '%a' "$case_dir/opcache")" 'Only the owner may write opcodes that PHP runs'
 }

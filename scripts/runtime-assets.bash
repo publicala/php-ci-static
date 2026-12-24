@@ -202,8 +202,12 @@ php_ci_static_render_default_ini() {
 }
 
 # Let each CLI process reuse the opcodes an earlier one compiled. Writes them
-# under $cache_dir, through a php-cli.ini beside the binary. Only the CLI reads
-# that file, so `php -S` keeps the shared memory that file_cache_only takes away.
+# under $cache_dir, through a php-cli.ini beside the binary, which only the CLI
+# reads.
+#
+# Leave file_cache_only off. With it, each include of a file adds a copy of its
+# opcodes that PHP frees at exit, and a test suite includes the same files again
+# for every test.
 #
 # PHP does not start when $cache_dir is missing or not writable, so keep it where
 # it lives as long as the binary. Only its owner may write there, because PHP
@@ -218,7 +222,6 @@ php_ci_static_enable_cli_opcache() {
   cat > "$bin_dir/php-cli.ini" <<INI
 opcache.enable_cli=1
 opcache.file_cache="$cache_dir"
-opcache.file_cache_only=1
 opcache.record_warnings=1
 INI
 }
