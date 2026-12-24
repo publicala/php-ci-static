@@ -208,6 +208,11 @@ test_runtime_cache_missing_checksum_returns_failure() {
     php_ci_static_runtime_cache_is_ready "$release/SHA256SUMS" "$dist"
 }
 
+test_render_default_ini() {
+  assert_equals $'memory_limit=-1\nimagick.shutdown_sleep_count=0' \
+    "$(php_ci_static_render_default_ini)" 'Every install loads the baseline directives'
+}
+
 test_render_ini_values_renders_one_line_per_directive() {
   local out
   out="$(php_ci_static_render_ini_values 'memory_limit=512M, opcache.enable_cli=1')"
@@ -339,6 +344,7 @@ test_missing_checksum_entry_fails_without_exiting
 test_runtime_cache_ready_verifies_every_asset
 test_runtime_cache_missing_checksum_returns_failure
 test_supported_versions
+test_render_default_ini
 test_render_ini_values_renders_one_line_per_directive
 test_render_ini_values_keeps_comma_values_intact
 test_render_ini_values_quotes_values_the_ini_lexer_would_mangle

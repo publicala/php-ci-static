@@ -171,6 +171,9 @@ jobs:
           # by calling mb_split. Laravel's Str helpers depend on this.
           ./buildroot/bin/php -r 'exit(function_exists("mb_split") && count(mb_split(",", "a,b,c")) === 3 ? 0 : 1);'
           ./buildroot/bin/php -r 'exit(class_exists("Imagick") && phpversion("imagick") === "3.8.1" ? 0 : 1);'
+          # The installers turn off the wait Imagick does for OpenMP threads at exit.
+          ./buildroot/bin/php -r 'exit(str_contains(Imagick::getFeatures(), "OpenMP") ? 1 : 0);' \
+            || { echo "::error::ImageMagick was built with OpenMP. Remove imagick.shutdown_sleep_count=0 from php_ci_static_render_default_ini."; exit 1; }
           # Imagick draws an SVG <text> with the font the action maps for it: the
           # internal MSVG coder loads the map and the text changes pixels.
           # ImageMagick 7.1.2-36 started refusing text it has no font for.

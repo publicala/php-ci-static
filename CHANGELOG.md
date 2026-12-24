@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.12.0
+
+- Every PHP process exits 10 ms sooner. Imagick sleeps that long at exit to
+  let OpenMP threads stop, and the static build has no OpenMP. The action and
+  `scripts/install-php.bash` now set `imagick.shutdown_sleep_count=0`. An empty
+  `php -r ''` takes 12 ms instead of 24 ms.
+
 ## v1.11.0
 
 - `setup-php-vendor` installs `vendor/` on a cache miss instead of failing.

@@ -193,8 +193,11 @@ php_ci_static_resolve_release_base() {
 # Print the ini directives every install loads before the caller's ini-values.
 # The binary keeps the upstream memory_limit of 128M, which is sized for web
 # SAPIs. Composer, PHPStan and test suites exceed it on a Laravel codebase.
+# Imagick sleeps 10 ms at every exit to let OpenMP threads stop, and this
+# build has no OpenMP.
 php_ci_static_render_default_ini() {
   echo 'memory_limit=-1'
+  echo 'imagick.shutdown_sleep_count=0'
 }
 
 # Parse an ini-values input string and print one rendered `key=value` php.ini

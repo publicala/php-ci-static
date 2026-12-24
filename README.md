@@ -69,7 +69,12 @@ npm run hooks:install
 
 When `coverage: xdebug`, the action sets `xdebug.mode=coverage` (mirroring `shivammathur/setup-php`). Override inline with `php -d xdebug.mode=...` for step-debugging or other modes.
 
-The action also drops a baseline `memory_limit=-1` into the scan dir on every run, so CI workloads (PHPCS, PHPStan, PHPUnit on Laravel-sized codebases) don't hit the static binary's compiled-in 128M default. Override with `ini-values: memory_limit=512M` (or any other value) if you want a cap.
+The action also writes baseline directives into the scan dir on every run. Set the same directive in `ini-values` to override one, for example `memory_limit=512M` if you want a cap.
+
+| Directive | Why |
+| --- | --- |
+| `memory_limit=-1` | The binary keeps PHP's 128M default. PHPCS, PHPStan and PHPUnit exceed it on a Laravel codebase. |
+| `imagick.shutdown_sleep_count=0` | Imagick sleeps 10 ms at every PHP exit to let OpenMP threads stop. This build has no OpenMP, so an empty `php -r ''` takes 12 ms instead of 24 ms. |
 
 `ini-values` accepts php.ini directives, comma- or newline-separated. e.g. `memory_limit=512M, opcache.enable_cli=1`. Two ways to handle commas inside values: wrap the value in single or double quotes (`disable_functions="exec,passthru"`, matching `shivammathur/setup-php`), or rely on the smart-split fallback that treats a comma as a separator only when it precedes a `<directive>=` (so unquoted `disable_functions=exec,passthru` also works). Quote when the value contains `key=value`-shaped substrings (`error_log='/tmp/foo=bar.log'`). Composes with `coverage:` (both write into the same scan dir and load together).
 
@@ -315,7 +320,7 @@ php -v
 
 The script sources its sibling `runtime-assets.bash`, so fetch both files from the same ref (or run it from a checkout). `--bin-dir` (default `/usr/local/bin`) and `--conf-dir` (default `/usr/local/etc/php/conf.d`) relocate the install; writing to the defaults needs root. `ini-values` accepts the same syntax as the action input.
 
-The binary ships with the upstream `php.ini-*` `memory_limit=128M` default, tuned for shared-hosting web SAPIs and well under what PHPCS / PHPStan / PHPUnit need on a real Laravel codebase. Like the action, the script drops a baseline `memory_limit=-1` into the scan dir on every run; the file rendered from `--ini-values` sorts later, so your values win.
+The binary ships with the upstream `php.ini-*` `memory_limit=128M` default, tuned for shared-hosting web SAPIs and well under what PHPCS / PHPStan / PHPUnit need on a real Laravel codebase. Like the action, the script writes the [baseline directives](#inputs) into the scan dir on every run. The file rendered from `--ini-values` sorts later, so your values win.
 
 To pin an exact patch instead of following the pointer, download from a specific release yourself, e.g. `https://github.com/publicala/php-ci-static/releases/download/php-8.4.21`, verifying against its `SHA256SUMS` (pipe the matching line into `sha256sum -c -`; `--ignore-missing` would exit 0 even if nothing matched).
 
