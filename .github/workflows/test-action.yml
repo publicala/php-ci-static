@@ -219,6 +219,25 @@ jobs:
           php-version: '8.4'
           runtime: unknown
 
+      - name: Reject cli-opcache with coverage
+        id: cli-opcache-coverage
+        # pla-stack:allow-continue-on-error negative test. The final step asserts this failure.
+        continue-on-error: true
+        uses: ./
+        with:
+          php-version: '8.5'
+          coverage: pcov
+          cli-opcache: true
+
+      - name: Reject cli-opcache before PHP 8.5
+        id: cli-opcache-php84
+        # pla-stack:allow-continue-on-error negative test. The final step asserts this failure.
+        continue-on-error: true
+        uses: ./
+        with:
+          php-version: '8.4'
+          cli-opcache: true
+
       - name: Assert all invalid configurations failed
         env:
           WRONG_SYSTEM_VERSION: ${{ steps.wrong-system-version.outcome }}
@@ -226,6 +245,8 @@ jobs:
           STATIC_PHP74: ${{ steps.static-php74.outcome }}
           HOMEBREW_LINUX: ${{ steps.homebrew-linux.outcome }}
           UNKNOWN_RUNTIME: ${{ steps.unknown-runtime.outcome }}
+          CLI_OPCACHE_COVERAGE: ${{ steps.cli-opcache-coverage.outcome }}
+          CLI_OPCACHE_PHP84: ${{ steps.cli-opcache-php84.outcome }}
         run: |
           set -euo pipefail
           for outcome in \
@@ -233,7 +254,9 @@ jobs:
             "$SYSTEM_COVERAGE" \
             "$STATIC_PHP74" \
             "$HOMEBREW_LINUX" \
-            "$UNKNOWN_RUNTIME"; do
+            "$UNKNOWN_RUNTIME" \
+            "$CLI_OPCACHE_COVERAGE" \
+            "$CLI_OPCACHE_PHP84"; do
             [[ "$outcome" == 'failure' ]] \
               || { echo "::error::expected failure, got $outcome"; exit 1; }
           done
@@ -253,6 +276,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           coverage: ${{ matrix.cov }}
+          cli-opcache: ${{ matrix.cov == 'none' && matrix.php >= '8.5' }}
 
       # Separate step on purpose: exercises $GITHUB_PATH / $GITHUB_ENV
       # actually applying across the step boundary, which is the load-bearing
@@ -260,6 +284,7 @@ jobs:
       - name: Probe
         env:
           MATRIX_PHP: ${{ matrix.php }}
+          MATRIX_CLI_OPCACHE: ${{ matrix.cov == 'none' && matrix.php >= '8.5' }}
           MATRIX_COV: ${{ matrix.cov }}
         run: |
           set -euo pipefail
@@ -291,6 +316,13 @@ jobs:
               php -r 'exit(extension_loaded("xdebug") ? 1 : 0);'
               ;;
           esac
+
+          if [[ "$MATRIX_CLI_OPCACHE" == 'true' ]]; then
+            bash scripts/test-cli-opcache.bash
+          else
+            php -r 'exit(ini_get("opcache.enable_cli") ? 1 : 0);' \
+              || { echo '::error::CLI OPcache is on without cli-opcache'; exit 1; }
+          fi
 
           # The action installs composer into its own bin dir, and
           # $GITHUB_PATH prepends that dir so `composer` resolves to ours

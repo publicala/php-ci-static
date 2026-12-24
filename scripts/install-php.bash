@@ -11,7 +11,7 @@
 #
 # Usage:
 #   install-php.bash --php-version <8.3|8.4|8.5|8.6> \
-#     [--ini-values 'memory_limit=512M, opcache.enable_cli=1'] \
+#     [--ini-values 'memory_limit=512M, date.timezone=UTC'] \
 #     [--bin-dir /usr/local/bin] \
 #     [--conf-dir /usr/local/etc/php/conf.d]
 #
@@ -41,7 +41,7 @@ usage() {
   cat <<'USAGE'
 Usage:
   install-php.bash --php-version <8.3|8.4|8.5|8.6> \
-    [--ini-values 'memory_limit=512M, opcache.enable_cli=1'] \
+    [--ini-values 'memory_limit=512M, date.timezone=UTC'] \
     [--bin-dir /usr/local/bin] \
     [--conf-dir /usr/local/etc/php/conf.d]
 USAGE

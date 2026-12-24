@@ -7,6 +7,12 @@
   `scripts/install-php.bash` now set `imagick.shutdown_sleep_count=0`. An empty
   `php -r ''` takes 12 ms instead of 24 ms.
 
+- Set `cli-opcache: true` to let PHP commands reuse the opcodes that an earlier
+  command of the job compiled. On a Laravel app, `php artisan` drops from 172 ms
+  to 62 ms, one Pest file from 472 ms to 298 ms, and a full parallel suite by
+  8%. It needs PHP 8.5 or later. It is off by default, and the README lists
+  its limits. `setup-php-vendor` forwards the input.
+
 - PHP patches built from this version on start child processes with
   `posix_spawn` instead of `fork`. `proc_open` from a process that holds 1 GB
   takes 0.7 ms instead of 14 ms. As in distro builds, a command given as an

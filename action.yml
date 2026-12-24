@@ -20,9 +20,13 @@ inputs:
     required: false
     default: 'none'
   ini-values:
-    description: 'PHP ini directives, comma- or newline-separated. e.g. `memory_limit=512M, opcache.enable_cli=1`. Values may contain commas in two ways. Wrap the value in single or double quotes (`disable_functions="exec,passthru"`), matching `shivammathur/setup-php`, or rely on the smart-split fallback, which only treats commas that precede a `<directive>=` as separators (so unquoted `disable_functions=exec,passthru` also works). Composes with `coverage:` (both load from the same scan dir).'
+    description: 'PHP ini directives, comma- or newline-separated. e.g. `memory_limit=512M, date.timezone=UTC`. Values may contain commas in two ways. Wrap the value in single or double quotes (`disable_functions="exec,passthru"`), matching `shivammathur/setup-php`, or rely on the smart-split fallback, which only treats commas that precede a `<directive>=` as separators (so unquoted `disable_functions=exec,passthru` also works). Composes with `coverage:` (both load from the same scan dir).'
     required: false
     default: ''
+  cli-opcache:
+    description: 'Let PHP commands reuse the opcodes that an earlier command of the job compiled: true or false. Needs runtime=static, coverage=none and PHP 8.5 or later.'
+    required: false
+    default: 'false'
 
 outputs:
   runtime-cache-hit:
@@ -40,6 +44,7 @@ runs:
         RUNTIME: ${{ inputs.runtime }}
         COVERAGE: ${{ inputs.coverage }}
         INI_VALUES: ${{ inputs.ini-values }}
+        CLI_OPCACHE: ${{ inputs.cli-opcache }}
       run: |
         set -euo pipefail
         # shellcheck disable=SC1090,SC1091
@@ -49,6 +54,26 @@ runs:
           none|pcov|xdebug) ;;
           *)
             echo "::error::coverage must be one of none, pcov, xdebug (got '$COVERAGE')"
+            exit 1
+            ;;
+        esac
+        case "$CLI_OPCACHE" in
+          false) ;;
+          true)
+            # OPcache optimizes away lines that pcov then reports as never run.
+            if [[ "$RUNTIME" != "static" || "$COVERAGE" != "none" ]]; then
+              echo "::error::cli-opcache=true requires runtime=static and coverage=none (got runtime=$RUNTIME, coverage=$COVERAGE)"
+              exit 1
+            fi
+            # Before 8.5, OPcache hides a file's compile-time deprecations from
+            # set_error_handler() when it stores the file, so PHPUnit misses them.
+            if [[ "$PHP_VERSION" == 8.3 || "$PHP_VERSION" == 8.4 ]]; then
+              echo "::error::cli-opcache=true requires php-version 8.5 or later (got $PHP_VERSION)"
+              exit 1
+            fi
+            ;;
+          *)
+            echo "::error::cli-opcache must be true or false (got '$CLI_OPCACHE')"
             exit 1
             ;;
         esac
@@ -145,6 +170,7 @@ runs:
         PHP_VERSION: ${{ inputs.php-version }}
         COVERAGE: ${{ inputs.coverage }}
         INI_VALUES: ${{ inputs.ini-values }}
+        CLI_OPCACHE: ${{ inputs.cli-opcache }}
         BASE: ${{ steps.release.outputs.base }}
         TAG: ${{ steps.release.outputs.tag }}
         FRESH_SUMS: ${{ steps.release.outputs.sums-path }}
@@ -210,6 +236,10 @@ runs:
           # Same shared parser the Validate step ran; here its rendered
           # `key=value` lines (quoting rules included) become custom.ini.
           php_ci_static_render_ini_values "$INI_VALUES" > "$CONFD/custom.ini"
+        fi
+
+        if [[ "$CLI_OPCACHE" == "true" ]]; then
+          php_ci_static_enable_cli_opcache "$BIN" "$ROOT/opcache"
         fi
 
         # Always export the scan dir: even with no coverage and no

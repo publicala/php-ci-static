@@ -213,6 +213,19 @@ test_render_default_ini() {
     "$(php_ci_static_render_default_ini)" 'Every install loads the baseline directives'
 }
 
+test_enable_cli_opcache_writes_the_ini_beside_the_binary() {
+  make_case cli-opcache
+  mkdir -p "$case_dir/bin"
+
+  php_ci_static_enable_cli_opcache "$case_dir/bin" "$case_dir/opcache"
+
+  assert_file_equals "$case_dir/bin/php-cli.ini" "opcache.enable_cli=1
+opcache.file_cache=\"$case_dir/opcache\"
+opcache.file_cache_only=1
+opcache.record_warnings=1"
+  assert_equals '700' "$(stat -c '%a' "$case_dir/opcache")" 'Only the owner may write opcodes that PHP runs'
+}
+
 test_render_ini_values_renders_one_line_per_directive() {
   local out
   out="$(php_ci_static_render_ini_values 'memory_limit=512M, opcache.enable_cli=1')"
@@ -345,6 +358,7 @@ test_runtime_cache_ready_verifies_every_asset
 test_runtime_cache_missing_checksum_returns_failure
 test_supported_versions
 test_render_default_ini
+test_enable_cli_opcache_writes_the_ini_beside_the_binary
 test_render_ini_values_renders_one_line_per_directive
 test_render_ini_values_keeps_comma_values_intact
 test_render_ini_values_quotes_values_the_ini_lexer_would_mangle

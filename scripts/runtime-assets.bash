@@ -200,6 +200,28 @@ php_ci_static_render_default_ini() {
   echo 'imagick.shutdown_sleep_count=0'
 }
 
+# Let each CLI process reuse the opcodes an earlier one compiled. Writes them
+# under $cache_dir, through a php-cli.ini beside the binary. Only the CLI reads
+# that file, so `php -S` keeps the shared memory that file_cache_only takes away.
+#
+# PHP does not start when $cache_dir is missing or not writable, so keep it where
+# it lives as long as the binary. Only its owner may write there, because PHP
+# runs whatever opcodes it finds.
+#
+# record_warnings repeats a file's compile-time warnings and deprecations when
+# its opcodes come from the cache.
+php_ci_static_enable_cli_opcache() {
+  local bin_dir="$1" cache_dir="$2"
+
+  mkdir -m 700 "$cache_dir"
+  cat > "$bin_dir/php-cli.ini" <<INI
+opcache.enable_cli=1
+opcache.file_cache="$cache_dir"
+opcache.file_cache_only=1
+opcache.record_warnings=1
+INI
+}
+
 # Parse an ini-values input string and print one rendered `key=value` php.ini
 # line per directive on stdout. Returns non-zero on a malformed pair, so
 # callers can validate with stdout discarded or render straight into an ini
