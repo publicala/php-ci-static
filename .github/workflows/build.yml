@@ -118,7 +118,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PHP_VERSION: ${{ matrix.version }}
+          TAG: ${{ matrix.tag }}
         run: |
+          checksums='3a3587c0a524c17d0dad9673a160b90cd776e836838474e173b549ed864352ee  downloads/imagick-3.8.1.tgz'
           # The Imagick 3.8.1 Git archive reports @PACKAGE_VERSION@ to Composer.
           overrides=(--custom-url=ext-imagick:https://pecl.php.net/get/imagick-3.8.1.tgz)
           if [[ "$PHP_VERSION" == 8.6.* ]]; then
@@ -129,12 +131,20 @@ jobs:
               --custom-url=ext-pcov:https://github.com/krakjoe/pcov/archive/3795c08561d69ca7f55f693492de59a65a6a182d.tar.gz
               --custom-url=ext-xdebug:https://github.com/xdebug/xdebug/archive/653e0443683790877b99e4e7a8adedf84b8e298b.tar.gz
             )
+          elif [[ "$TAG" == *-r* ]]; then
+            # The versions of the first builds, which the verify step compares.
+            overrides+=(
+              --custom-url=ext-apcu:https://pecl.php.net/get/apcu-5.1.28.tgz
+              --custom-url=ext-redis:https://pecl.php.net/get/redis-6.3.0.tgz
+            )
+            checksums+=$'\nca9c1820810a168786f8048a4c3f8c9e3fd941407ad1553259fb2e30b5f057bf  downloads/apcu-5.1.28.tgz'
+            checksums+=$'\n0d5141f634bd1db6c1ddcda053d25ecf2c4fc1c395430d534fd3f8d51dd7f0b5  downloads/redis-6.3.0.tgz'
           fi
           ./spc download --with-php="$PHP_VERSION" \
             --for-extensions="$SPC_STATIC_EXTENSIONS,$SPC_SHARED_EXTENSIONS" \
             --for-packages=zig,llvm-compiler-rt --without-suggests \
             --prefer-binary "${overrides[@]}"
-          echo '3a3587c0a524c17d0dad9673a160b90cd776e836838474e173b549ed864352ee  downloads/imagick-3.8.1.tgz' | sha256sum -c -
+          sha256sum -c - <<< "$checksums"
 
       - name: Build CLI + shared extensions
         # Zig declares epoll_pwait2 even when the target glibc lacks it.
@@ -203,6 +213,9 @@ jobs:
         id: ver
         env:
           PLANNED: ${{ matrix.version }}
+          TAG: ${{ matrix.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           exact=$(./buildroot/bin/php -r 'echo PHP_VERSION;')
           if [[ "$exact" != "$PLANNED" ]]; then
@@ -217,6 +230,16 @@ jobs:
           if [[ "$exact" == 8.6.* && "$apcu $redis $xdebug $pcov" != "5.1.29-dev 6.4.0RC3 3.6.0alpha1 1.0.13-dev" ]]; then
             echo "::error::PHP $exact did not build with the pinned APCu, Redis, Xdebug and PCOV sources."
             exit 1
+          fi
+          # A second build of a patch changes how it is built, never the extension versions it bundles.
+          if [[ "$TAG" != "php-$exact" ]]; then
+            first_build="$(gh api "repos/$GH_REPO/releases/tags/php-$exact" --jq .body)"
+            for line in "APCu: \`$apcu\`" "Redis: \`$redis\`" "Shared extensions: \`xdebug $xdebug\`, \`pcov $pcov\`"; do
+              if [[ "$first_build" != *"$line"* ]]; then
+                echo "::error::$TAG built with $line, unlike php-$exact. Pin the versions of php-$exact in the download step."
+                exit 1
+              fi
+            done
           fi
           {
             echo "exact=$exact"

@@ -377,7 +377,7 @@ The [CI workflow](.github/workflows/test-action.yml) publishes the action after 
 
 The [build workflow](.github/workflows/build.yml) checks php.net every four hours for the latest patch of each series from PHP 8.3 through 8.6. It builds unpublished patches on `depot-ubuntu-24.04-16`. Changes to the workflow, build plan or coverage test on `main` rebuild all series. Only `main` can publish an immutable release and advance `channels/<series>`.
 
-A build under a published tag does not ship. To release a build change for the current patches, give them a revision in `php_ci_static_release_tag` (`scripts/build-plan.bash`).
+A build under a published tag does not ship. To release a build change for the current patches, give them a revision in `php_ci_static_release_tag` (`scripts/build-plan.bash`). A revision keeps the extension versions of the first build, so pin them in the download step.
 
 To test one series on a branch, run the following command. Omit `-f series=8.6` to build every series.
 
