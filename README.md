@@ -364,4 +364,4 @@ When adding a series, publish and verify the binary and channel first. Then enab
 
 The default static runtime supports PHP 8.3 through 8.6 on Linux x86_64. It uses NTS, enables JIT, and strips the binary. The system source supports PHP 7.4 or 8.1 through 8.6 when the exact requested series is already on `PATH`. The Homebrew source supports PHP 8.1 through 8.6 on macOS.
 
-The CLI links its built-in extensions statically. It links glibc dynamically so PHP can load `xdebug.so` via `zend_extension` and `pcov.so` via `extension`.
+The CLI links its built-in extensions statically. It links glibc dynamically so PHP can load `xdebug.so` via `zend_extension` and `pcov.so` via `extension`. It needs glibc 2.31 or later (Ubuntu 20.04, Debian 11).

@@ -69,10 +69,11 @@ jobs:
     env:
       # Link against glibc instead of musl. musl static binaries
       # cannot dlopen shared extensions (it has no dlopen impl).
-      # glibc-linked binaries can. Every Ubuntu / Debian / Depot
-      # runner ships glibc, so the binary stays portable across
-      # any standard CI runner.
-      SPC_TARGET: x86_64-linux-gnu.2.17
+      # glibc-linked binaries can. 2.31 covers Ubuntu 20.04, Debian 11
+      # and later. PHP starts child processes with posix_spawn only when
+      # it builds against glibc 2.29 or later. Its fork fallback copies
+      # the parent's page tables, 14 ms per child from a 1 GB process.
+      SPC_TARGET: x86_64-linux-gnu.2.31
       # Static extensions baked into the binary. Tuned to match what
       # Laravel apps actually need so the binary covers the common
       # CI workload (lint, phpstan, pint, tests against MySQL /
@@ -166,6 +167,8 @@ jobs:
             ./buildroot/bin/php -r 'exit(extension_loaded($argv[1]) ? 0 : 1);' "$extension" \
               || { echo "::error::Missing static extension $extension"; exit 1; }
           done
+          [[ "$(readelf -W --dyn-syms ./buildroot/bin/php)" == *posix_spawn_file_actions_addchdir_np* ]] \
+            || { echo "::error::proc_open does not use posix_spawn. Check that SPC_TARGET names glibc 2.29 or later."; exit 1; }
           # mbregex is a virtual SPC extension that enables oniguruma inside
           # mbstring. It does not register as its own module, so we probe it
           # by calling mb_split. Laravel's Str helpers depend on this.

@@ -7,6 +7,13 @@
   `scripts/install-php.bash` now set `imagick.shutdown_sleep_count=0`. An empty
   `php -r ''` takes 12 ms instead of 24 ms.
 
+- PHP patches built from this version on start child processes with
+  `posix_spawn` instead of `fork`. `proc_open` from a process that holds 1 GB
+  takes 0.7 ms instead of 14 ms. As in distro builds, a command given as an
+  array is looked up in the parent's `PATH`, and `proc_open` returns `false`
+  when it does not exist. These binaries need glibc 2.31 or later
+  (Ubuntu 20.04, Debian 11).
+
 ## v1.11.0
 
 - `setup-php-vendor` installs `vendor/` on a cache miss instead of failing.
