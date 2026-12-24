@@ -190,6 +190,13 @@ php_ci_static_resolve_release_base() {
   printf '%s\n' "$base"
 }
 
+# Print the ini directives every install loads before the caller's ini-values.
+# The binary keeps the upstream memory_limit of 128M, which is sized for web
+# SAPIs. Composer, PHPStan and test suites exceed it on a Laravel codebase.
+php_ci_static_render_default_ini() {
+  echo 'memory_limit=-1'
+}
+
 # Parse an ini-values input string and print one rendered `key=value` php.ini
 # line per directive on stdout. Returns non-zero on a malformed pair, so
 # callers can validate with stdout discarded or render straight into an ini

@@ -166,16 +166,9 @@ runs:
         rm -rf "$ROOT"
         mkdir -p "$BIN" "$CONFD" "$DIST"
 
-        # CI baseline ini, loaded first by alphabetical scan order so user
-        # `ini-values` (custom.ini) and `coverage` (coverage.ini) win. The
-        # static binary's compiled-in defaults match the upstream php.ini-*
-        # templates, where memory_limit=128M is intended for shared-hosting
-        # web SAPIs. Ubuntu's php-cli ships memory_limit=-1, and CI workloads
-        # (PHPCS, PHPStan, PHPUnit on Laravel-sized codebases) routinely
-        # exceed 128M. Without this, PHPCS OOMs mid-run with no visible
-        # output when wrappers like duster capture stdout via ob_start, and
-        # the job exits 255 silently.
-        printf 'memory_limit=-1\n' > "$CONFD/00-ci-defaults.ini"
+        # The scan dir loads in alphabetical order, so `coverage` (coverage.ini)
+        # and `ini-values` (custom.ini) override these defaults.
+        php_ci_static_render_default_ini > "$CONFD/00-ci-defaults.ini"
 
         if php_ci_static_runtime_cache_is_ready "$FRESH_SUMS" "$DIST"; then
           echo "Using cached PHP runtime assets for ${TAG}."
