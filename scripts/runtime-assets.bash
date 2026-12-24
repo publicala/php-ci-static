@@ -152,7 +152,8 @@ php_ci_static_php_probe() {
 
 # Resolve the current immutable release for a PHP series from the channel
 # pointer. The organization enforces immutable releases, so binaries ship as
-# one release per patch (php-X.Y.Z) and the pointer names the newest. Fails
+# one release per patch (php-X.Y.Z), or a later build of that patch
+# (php-X.Y.Z-rN). The last line of the pointer names the newest. Fails
 # when the pointer cannot be read, so an outage never installs an older,
 # possibly vulnerable patch. Prints the release base URL on stdout.
 # PHP_CI_STATIC_POINTER_BASE overrides the pointer location (tests, forks).
@@ -173,21 +174,53 @@ php_ci_static_resolve_release_base() {
 
   # tr strips a trailing CR or stray whitespace so a pointer hand-edited via
   # the GitHub web UI (which writes CRLF) does not slip a \r into the URL.
-  base="$(head -n1 "$pointer_file" | tr -d '[:space:]')"
+  base="$(tr -d '\r' < "$pointer_file" | awk 'NF { line = $0 } END { print line }' | tr -d '[:space:]')"
   rm -f "$pointer_file"
 
-  # Constrain the base to one php-X.Y.Z release of this repo for the
+  # Constrain the base to one php-X.Y.Z or php-X.Y.Z-rN release of this repo for the
   # requested series. A pointer that resolves anywhere else, or to a
   # different PHP series (e.g. channels/8.4 pointing at php-8.3.x), is
   # rejected rather than fetched. Callers also assert the installed
   # binary's version.
-  local release_pattern="^https://github\.com/publicala/php-ci-static/releases/download/php-${php_version//./\\.}\.[0-9]+$"
+  local release_pattern="^https://github\.com/publicala/php-ci-static/releases/download/php-${php_version//./\\.}\.[0-9]+(-r[0-9]+)?$"
   if [[ ! "$base" =~ $release_pattern ]]; then
     php_ci_static_error "resolved release base does not match php-version ${php_version}: ${base}"
     return 1
   fi
 
   printf '%s\n' "$base"
+}
+
+# Print the ini directives every install loads before the caller's ini-values.
+# The binary keeps the upstream memory_limit of 128M, which is sized for web
+# SAPIs. Composer, PHPStan and test suites exceed it on a Laravel codebase.
+# Imagick sleeps 10 ms at every exit to let OpenMP threads stop, and this
+# build has no OpenMP.
+php_ci_static_render_default_ini() {
+  echo 'memory_limit=-1'
+  echo 'imagick.shutdown_sleep_count=0'
+}
+
+# Let each CLI process reuse the opcodes an earlier one compiled. Writes them
+# under $cache_dir, through a php-cli.ini beside the binary. Only the CLI reads
+# that file, so `php -S` keeps the shared memory that file_cache_only takes away.
+#
+# PHP does not start when $cache_dir is missing or not writable, so keep it where
+# it lives as long as the binary. Only its owner may write there, because PHP
+# runs whatever opcodes it finds.
+#
+# record_warnings repeats a file's compile-time warnings and deprecations when
+# its opcodes come from the cache.
+php_ci_static_enable_cli_opcache() {
+  local bin_dir="$1" cache_dir="$2"
+
+  mkdir -m 700 "$cache_dir"
+  cat > "$bin_dir/php-cli.ini" <<INI
+opcache.enable_cli=1
+opcache.file_cache="$cache_dir"
+opcache.file_cache_only=1
+opcache.record_warnings=1
+INI
 }
 
 # Parse an ini-values input string and print one rendered `key=value` php.ini

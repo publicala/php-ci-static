@@ -11,7 +11,7 @@
 #
 # Usage:
 #   install-php.bash --php-version <8.3|8.4|8.5|8.6> \
-#     [--ini-values 'memory_limit=512M, opcache.enable_cli=1'] \
+#     [--ini-values 'memory_limit=512M, date.timezone=UTC'] \
 #     [--bin-dir /usr/local/bin] \
 #     [--conf-dir /usr/local/etc/php/conf.d]
 #
@@ -25,10 +25,8 @@
 #
 # The default --conf-dir is the scan dir compiled into the static binary
 # (`php --ini` reports it), so drop-ins load without PHP_INI_SCAN_DIR. A
-# baseline memory_limit=-1 is written there on every run, because the
-# binary's compiled-in 128M default is tuned for shared-hosting web SAPIs
-# and OOMs real CLI workloads (composer, PHPStan, test suites). --ini-values
-# render into a later-sorted file, so they win over the baseline.
+# baseline (php_ci_static_render_default_ini) is written there on every run.
+# --ini-values render into a later-sorted file, so they win over the baseline.
 #
 # Coverage modules (pcov, xdebug) and composer are out of scope here: both
 # ship separately (see the README's manual install section for the .so
@@ -43,7 +41,7 @@ usage() {
   cat <<'USAGE'
 Usage:
   install-php.bash --php-version <8.3|8.4|8.5|8.6> \
-    [--ini-values 'memory_limit=512M, opcache.enable_cli=1'] \
+    [--ini-values 'memory_limit=512M, date.timezone=UTC'] \
     [--bin-dir /usr/local/bin] \
     [--conf-dir /usr/local/etc/php/conf.d]
 USAGE
@@ -95,7 +93,7 @@ php_ci_static_download_asset "$base" "$work/SHA256SUMS" "$work" "$work" php-linu
 mkdir -p "$bin_dir" "$conf_dir"
 install -m 0755 "$work/php-linux-x86_64" "$bin_dir/php"
 
-printf 'memory_limit=-1\n' > "$conf_dir/00-php-ci-static-defaults.ini"
+php_ci_static_render_default_ini > "$conf_dir/00-php-ci-static-defaults.ini"
 # Remove any custom ini a previous run wrote, so re-running without
 # --ini-values does not keep applying the old directives.
 rm -f "$conf_dir/99-php-ci-static-custom.ini"

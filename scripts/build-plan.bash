@@ -19,19 +19,48 @@ php_ci_static_latest_patch() {
   printf '%s\n' "$version"
 }
 
+# Print the tag that a build of a PHP patch publishes under. Releases are
+# immutable, so a second build of a published patch needs a revision.
+php_ci_static_release_tag() {
+  local version="$1"
+
+  case "$version" in
+    8.3.38 | 8.4.29 | 8.5.14 | 8.6.1) printf 'php-%s-r1\n' "$version" ;;
+    *) printf 'php-%s\n' "$version" ;;
+  esac
+}
+
+# Print the channel pointer for a release. Action versions that accept only
+# php-X.Y.Z tags read the first line, and later ones read the last.
+php_ci_static_channel_pointer() {
+  local releases="$1" version="$2" tag="$3"
+
+  printf '%s\n' "$releases/php-$version"
+  if [[ "$tag" != "php-$version" ]]; then
+    printf '%s\n' "$releases/$tag"
+  fi
+}
+
+# Whether a php-* tag names an older build than another one.
+php_ci_static_tag_is_older() {
+  local tag="$1" other="$2"
+
+  [[ "$tag" != "$other" && "$(printf '%s\n' "$tag" "$other" | sort -V | head -n1)" == "$tag" ]]
+}
+
 php_ci_static_release_is_published() {
   local tag="$1"
 
   [[ "$(gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null)" == "false" ]]
 }
 
-# Print the build matrix as a JSON array of {series, version} objects. A
+# Print the build matrix as a JSON array of {series, version, tag} objects. A
 # scheduled run builds only the series whose newest patch has no published
 # release yet, so it can poll often and stay idle between PHP releases.
 # Manual runs can select one series. Pushes validate the whole build.
 php_ci_static_build_matrix() {
   local event="$1" requested="${2:-}"
-  local series version
+  local series version tag
   local entries=() supported=(8.3 8.4 8.5 8.6)
 
   for series in "${supported[@]}"; do
@@ -40,13 +69,14 @@ php_ci_static_build_matrix() {
     fi
 
     version="$(php_ci_static_latest_patch "$series")" || return 1
+    tag="$(php_ci_static_release_tag "$version")"
 
-    if [[ "$event" == "schedule" ]] && php_ci_static_release_is_published "php-${version}"; then
-      echo "PHP ${version} is already published. Skipping the ${series} build." >&2
+    if [[ "$event" == "schedule" ]] && php_ci_static_release_is_published "$tag"; then
+      echo "${tag} is already published. Skipping the ${series} build." >&2
       continue
     fi
 
-    entries+=("$(jq -cn --arg series "$series" --arg version "$version" '{series: $series, version: $version}')")
+    entries+=("$(jq -cn --arg series "$series" --arg version "$version" --arg tag "$tag" '{series: $series, version: $version, tag: $tag}')")
   done
 
   if (( ${#entries[@]} == 0 )); then

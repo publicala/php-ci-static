@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.12.0
+
+- Every PHP process exits 10 ms sooner. Imagick sleeps that long at exit to
+  let OpenMP threads stop, and the static build has no OpenMP. The action and
+  `scripts/install-php.bash` now set `imagick.shutdown_sleep_count=0`. An empty
+  `php -r ''` takes 12 ms instead of 24 ms.
+
+- Set `cli-opcache: true` to let PHP commands reuse the opcodes that an earlier
+  command of the job compiled. On a Laravel app, `php artisan` drops from 172 ms
+  to 62 ms, one Pest file from 472 ms to 298 ms, and a full parallel suite by
+  8%. It needs PHP 8.5 or later. It is off by default, and the README lists
+  its limits. `setup-php-vendor` forwards the input.
+
+- The current PHP patches ship again as `php-<version>-r1`, and start child
+  processes with
+  `posix_spawn` instead of `fork`. `proc_open` from a process that holds 1 GB
+  takes 0.7 ms instead of 14 ms. As in distro builds, a command given as an
+  array is looked up in the parent's `PATH`, and `proc_open` returns `false`
+  when it does not exist. These binaries need glibc 2.31 or later
+  (Ubuntu 20.04, Debian 11).
+
 ## v1.11.0
 
 - `setup-php-vendor` installs `vendor/` on a cache miss instead of failing.

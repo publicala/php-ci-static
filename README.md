@@ -66,12 +66,40 @@ npm run hooks:install
 | `runtime` | no | `static` | `static`, `system`, `homebrew` |
 | `coverage` | no | `none` | `none`, `pcov`, `xdebug` |
 | `ini-values` | no | `''` | Comma-separated `key=value` pairs |
+| `cli-opcache` | no | `false` | `true`, `false`. See [OPcache for CLI processes](#opcache-for-cli-processes) |
 
 When `coverage: xdebug`, the action sets `xdebug.mode=coverage` (mirroring `shivammathur/setup-php`). Override inline with `php -d xdebug.mode=...` for step-debugging or other modes.
 
-The action also drops a baseline `memory_limit=-1` into the scan dir on every run, so CI workloads (PHPCS, PHPStan, PHPUnit on Laravel-sized codebases) don't hit the static binary's compiled-in 128M default. Override with `ini-values: memory_limit=512M` (or any other value) if you want a cap.
+The action also writes baseline directives into the scan dir on every run. Set the same directive in `ini-values` to override one, for example `memory_limit=512M` if you want a cap.
 
-`ini-values` accepts php.ini directives, comma- or newline-separated. e.g. `memory_limit=512M, opcache.enable_cli=1`. Two ways to handle commas inside values: wrap the value in single or double quotes (`disable_functions="exec,passthru"`, matching `shivammathur/setup-php`), or rely on the smart-split fallback that treats a comma as a separator only when it precedes a `<directive>=` (so unquoted `disable_functions=exec,passthru` also works). Quote when the value contains `key=value`-shaped substrings (`error_log='/tmp/foo=bar.log'`). Composes with `coverage:` (both write into the same scan dir and load together).
+| Directive | Why |
+| --- | --- |
+| `memory_limit=-1` | The binary keeps PHP's 128M default. PHPCS, PHPStan and PHPUnit exceed it on a Laravel codebase. |
+| `imagick.shutdown_sleep_count=0` | Imagick sleeps 10 ms at every PHP exit to let OpenMP threads stop. This build has no OpenMP, so an empty `php -r ''` takes 12 ms instead of 24 ms. |
+
+### OPcache for CLI processes
+
+Each PHP command compiles every file it loads. With `cli-opcache: true`, the first command stores the opcodes in OPcache's file cache and later ones, parallel test workers included, reuse them. Measured on a Laravel app with PHP 8.5:
+
+| Command                                        | Without | With   |
+| ---------------------------------------------- | ------- | ------ |
+| `php artisan --version`                        | 172 ms  | 62 ms  |
+| One Pest unit test file                        | 472 ms  | 298 ms |
+| The full suite, `pest --parallel`, empty cache | 60 s    | 55 s   |
+
+The first command that loads a file pays to optimize and store it (the first `artisan` took 395 ms), so a job that runs one command gains nothing. The input is off by default because it changes how PHP runs:
+
+- The cache ignores compiler settings. A command that sets one with `-d` (`zend.assertions`, `short_open_tag`) also needs `-d opcache.enable_cli=0`, or it runs opcodes compiled with another value.
+- PHP does not start when it cannot write the cache, which only the runner's user can. Leave the input off in a job that runs PHP as another user or in a read-only sandbox.
+- Each process keeps the opcodes it loads in its own memory, 40 to 70 MB more for PHPStan. Raise a `--memory-limit` that sits close to a command's peak.
+- It needs `runtime: static` and `coverage: none`. OPcache removes lines that pcov then reports as never run.
+- It needs PHP 8.5 or later. Before that, OPcache hides a file's compile-time deprecations from `set_error_handler()` when it stores the file, so PHPUnit misses them.
+- Changed files are compiled again. OPcache compares modification times to the second, so only a tool that rewrites a file and restores its old modification time leaves a stale copy.
+- `php -S` and `artisan serve` keep their shared memory cache. The settings live in a `php-cli.ini` beside the binary, which PHP reads only for the CLI, and in place of any `php.ini`.
+
+`ini-values: opcache.enable_cli=1` alone is slower than no OPcache: each process then optimizes all its files for a memory cache that no other process reads.
+
+`ini-values` accepts php.ini directives, comma- or newline-separated. e.g. `memory_limit=512M, date.timezone=UTC`. Two ways to handle commas inside values: wrap the value in single or double quotes (`disable_functions="exec,passthru"`, matching `shivammathur/setup-php`), or rely on the smart-split fallback that treats a comma as a separator only when it precedes a `<directive>=` (so unquoted `disable_functions=exec,passthru` also works). Quote when the value contains `key=value`-shaped substrings (`error_log='/tmp/foo=bar.log'`). Composes with `coverage:` (both write into the same scan dir and load together).
 
 Composer (stable) is always installed alongside `php`. It's a ~2-3s download and every realistic CI job needs it, so there's no opt-out.
 
@@ -83,7 +111,7 @@ Output: `runtime-cache-hit` is the string `true` when the PHP runtime cache rest
 
 ### Default (no coverage, fastest)
 
-The static binary covers the common Laravel CI workload: lint, phpstan, pint, tests against MySQL / Postgres / SQLite / Redis. JIT is on.
+The static binary covers the common Laravel CI workload: lint, phpstan, pint, tests against MySQL / Postgres / SQLite / Redis.
 
 On a cold runtime cache, the action downloads the PHP binary plus both coverage modules so the same verified cache can serve later `pcov` and `xdebug` jobs. On a hit, `coverage: none` still avoids loading coverage extensions.
 
@@ -132,7 +160,7 @@ For step-debugging, override the mode inline:
 - uses: publicala/php-ci-static@v1
   with:
     php-version: '8.4'
-    ini-values: memory_limit=512M, opcache.enable_cli=1
+    ini-values: memory_limit=512M, date.timezone=UTC
 
 - run: vendor/bin/phpstan analyse
 ```
@@ -190,7 +218,7 @@ test:
     - run: vendor/bin/pest --coverage
 ```
 
-Inputs: `php-version`, `coverage`, `ini-values` (all forwarded to the root action), plus `dependency-path` (multi-line glob list, defaults to `composer.json` + `composer.lock`) and `fail-on-cache-miss`.
+Inputs: `php-version`, `coverage`, `ini-values`, `cli-opcache` (all forwarded to the root action), plus `dependency-path` (multi-line glob list, defaults to `composer.json` + `composer.lock`) and `fail-on-cache-miss`.
 
 By default, a cache miss runs a Composer install, and the job fails only if that install cannot complete. A runner can report a miss for a key that other jobs of the same run restore, and the seed job fails on its own when it breaks. `fail-on-cache-miss` sets what a miss does:
 
@@ -234,12 +262,14 @@ The slow path triggers whenever a runner reports `RUNNER_ENVIRONMENT=self-hosted
 
 ## Available releases
 
-Every build publishes one immutable release per PHP patch, tagged `php-<version>` (for example `php-8.4.21`). A mutable pointer on the `channels` branch records the newest release for each series, and the action reads it to resolve the right binary:
+Every build publishes one immutable release per PHP patch, tagged `php-<version>` (for example `php-8.4.21`). A second build of the same patch ships as `php-<version>-r<revision>` (`php-8.4.21-r1`). A mutable pointer on the `channels` branch records the newest release for each series, and the action reads it to resolve the right binary:
 
 - `channels/8.3` points at the newest `php-8.3.*` release
 - `channels/8.4` points at the newest `php-8.4.*` release
 - `channels/8.5` points at the newest `php-8.5.*` release
 - `channels/8.6` points at the newest `php-8.6.*` release
+
+A pointer to a revision has two lines: the plain `php-<version>` release, then the revision. Action versions before v1.12.0 read the first line and accept only `php-<version>` tags, so a workflow that pins one keeps the first build.
 
 The organization enforces immutable releases, so binaries can no longer be overwritten in place. Publishing each patch as its own immutable release (and sliding a tiny text pointer instead of the assets) keeps "latest" working while every published binary stays tamper-proof and verifiable. The action fails when it cannot read the pointer, so it never installs an older patch than the channel serves.
 
@@ -309,13 +339,13 @@ For Forge, dev containers, raw shell, or any non-Actions runner, `scripts/instal
 base=https://raw.githubusercontent.com/publicala/php-ci-static/v1/scripts
 curl -fsSL -O "$base/runtime-assets.bash"
 curl -fsSL -O "$base/install-php.bash"
-bash install-php.bash --php-version 8.6 --ini-values 'memory_limit=512M, opcache.enable_cli=1'
+bash install-php.bash --php-version 8.6 --ini-values 'memory_limit=512M, date.timezone=UTC'
 php -v
 ```
 
 The script sources its sibling `runtime-assets.bash`, so fetch both files from the same ref (or run it from a checkout). `--bin-dir` (default `/usr/local/bin`) and `--conf-dir` (default `/usr/local/etc/php/conf.d`) relocate the install; writing to the defaults needs root. `ini-values` accepts the same syntax as the action input.
 
-The binary ships with the upstream `php.ini-*` `memory_limit=128M` default, tuned for shared-hosting web SAPIs and well under what PHPCS / PHPStan / PHPUnit need on a real Laravel codebase. Like the action, the script drops a baseline `memory_limit=-1` into the scan dir on every run; the file rendered from `--ini-values` sorts later, so your values win.
+The binary ships with the upstream `php.ini-*` `memory_limit=128M` default, tuned for shared-hosting web SAPIs and well under what PHPCS / PHPStan / PHPUnit need on a real Laravel codebase. Like the action, the script writes the [baseline directives](#inputs) into the scan dir on every run. The file rendered from `--ini-values` sorts later, so your values win.
 
 To pin an exact patch instead of following the pointer, download from a specific release yourself, e.g. `https://github.com/publicala/php-ci-static/releases/download/php-8.4.21`, verifying against its `SHA256SUMS` (pipe the matching line into `sha256sum -c -`; `--ignore-missing` would exit 0 even if nothing matched).
 
@@ -345,7 +375,9 @@ The [CI workflow](.github/workflows/test-action.yml) publishes the action after 
 
 ## Build
 
-The [build workflow](.github/workflows/build.yml) checks php.net every four hours for the latest patch of each series from PHP 8.3 through 8.6. It builds unpublished patches on `depot-ubuntu-24.04-16`. Changes to the workflow, build plan or coverage test on `main` rebuild all series. Only `main` can publish an immutable `php-<version>` release and advance `channels/<series>`.
+The [build workflow](.github/workflows/build.yml) checks php.net every four hours for the latest patch of each series from PHP 8.3 through 8.6. It builds unpublished patches on `depot-ubuntu-24.04-16`. Changes to the workflow, build plan or coverage test on `main` rebuild all series. Only `main` can publish an immutable release and advance `channels/<series>`.
+
+A build under a published tag does not ship. To release a build change for the current patches, give them a revision in `php_ci_static_release_tag` (`scripts/build-plan.bash`). A revision keeps the extension versions of the first build, so pin them in the download step.
 
 To test one series on a branch, run the following command. Omit `-f series=8.6` to build every series.
 
@@ -359,4 +391,4 @@ When adding a series, publish and verify the binary and channel first. Then enab
 
 The default static runtime supports PHP 8.3 through 8.6 on Linux x86_64. It uses NTS, enables JIT, and strips the binary. The system source supports PHP 7.4 or 8.1 through 8.6 when the exact requested series is already on `PATH`. The Homebrew source supports PHP 8.1 through 8.6 on macOS.
 
-The CLI links its built-in extensions statically. It links glibc dynamically so PHP can load `xdebug.so` via `zend_extension` and `pcov.so` via `extension`.
+The CLI links its built-in extensions statically. It links glibc dynamically so PHP can load `xdebug.so` via `zend_extension` and `pcov.so` via `extension`. It needs glibc 2.31 or later (Ubuntu 20.04, Debian 11).

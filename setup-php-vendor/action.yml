@@ -21,6 +21,9 @@ inputs:
   ini-values:
     description: 'php.ini directives to apply (see publicala/php-ci-static).'
     default: ''
+  cli-opcache:
+    description: 'Let PHP commands reuse the opcodes an earlier command compiled: true or false (see publicala/php-ci-static).'
+    default: 'false'
   dependency-path:
     description: >
       File(s) to hash into the cache key. Multi-line glob list,
@@ -57,6 +60,7 @@ runs:
         php-version: ${{ inputs.php-version }}
         coverage: ${{ inputs.coverage }}
         ini-values: ${{ inputs.ini-values }}
+        cli-opcache: ${{ inputs.cli-opcache }}
 
     - name: Compute cache key
       id: key
